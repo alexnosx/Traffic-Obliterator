@@ -40,6 +40,9 @@ def main() -> int:
               ("app_usage", "Usage by application"))
     for key, label in labels:
         print("  %-28s %s" % (label, "available" if verdict[key] else "NOT available with this key"))
+    print("")
+    for label, value in result.get("findings", {}).items():
+        print("  %-28s %s" % (label, value))
     print("\nSaved details to %s" % out)
     print("The API key is not stored in that file.")
     return 0

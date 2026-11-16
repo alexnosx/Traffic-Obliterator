@@ -136,7 +136,7 @@ class UniFiAdapter(RouterAdapter):
                 "GET", "/integration/v1/sites/%s/devices" % site_id)
         run("flows", "Per-device destinations (the Flows page)",
             "POST", "/v2/api/site/%s/traffic-flows" % site, {})
-        run("app_usage", "Per-device usage by application (the Activity page)",
+        usage = run("app_usage", "Per-device usage by application (the Activity page)",
             "GET", "/v2/api/site/%s/traffic?start=%d&end=%d&includeUnidentified=true"
             % (site, day_ago, now))
         run("clients_active", "Internal API: active devices with details",
@@ -149,6 +149,54 @@ class UniFiAdapter(RouterAdapter):
             "GET", "/api/s/%s/stat/stadpi" % site)
         run("classic_site_dpi", "Classic API: site app totals",
             "GET", "/api/s/%s/stat/sitedpi" % site)
+
+        # What the plain checks cannot show: one flow of each kind, how
+        # far back the flow history goes, and names for the app numbers.
+        findings = {}
+        flow_samples = {}
+        flows_path = "/v2/api/site/%s/traffic-flows" % site
+        first = run("flows_page", "Flows: newest page, 500 requested",
+                    "POST", flows_path, {"pageNumber": 0, "pageSize": 500})
+        if first and first.get("data"):
+            kinds = {}
+            for row in first["data"]:
+                kind = "%s/%s" % (row.get("direction"), row.get("action"))
+                kinds[kind] = kinds.get(kind, 0) + 1
+                flow_samples.setdefault(kind, _sample(row))
+            findings["Flows in total"] = "%s%s" % (
+                first.get("total_element_count"),
+                " or more" if first.get("or_more") else "")
+            findings["Flow page size returned"] = len(first["data"])
+            findings["Flows by kind, newest page"] = kinds
+            last_number = first.get("total_page_count", 1) - 1
+            last = run("flows_last_page", "Flows: oldest page",
+                       "POST", flows_path,
+                       {"pageNumber": last_number, "pageSize": 500})
+            times = [row["time"] for row in (last or {}).get("data") or []
+                     if row.get("time")]
+            if times:
+                findings["Flow history (hours)"] = round(
+                    (now - min(times)) / 3600000.0, 1)
+                findings["Flow paging honored"] = (
+                    last.get("page_number") == last_number)
+
+        run("dpi_categories", "Official API: app category names",
+            "GET", "/integration/v1/dpi/categories?limit=200")
+        if run("dpi_applications", "Official API: app names",
+               "GET", "/integration/v1/dpi/applications?limit=200") and usage:
+            names = self._dpi_names()
+            pairs = sorted({(a.get("application"), a.get("category"))
+                            for a in usage.get("total_usage_by_app") or []})
+            plain = [names.get(app) for app, cat in pairs]
+            compound = [names.get((cat << 16) + app) for app, cat in pairs]
+            findings["App names"] = (
+                "%d apps in use: %d named by app id, %d by category+app id "
+                "(catalog has %d)" % (
+                    len(pairs), sum(1 for n in plain if n),
+                    sum(1 for n in compound if n), len(names)))
+            findings["App name examples"] = [
+                [app, cat, p, c]
+                for (app, cat), p, c in zip(pairs, plain, compound)][:5]
 
         by_id = {c["id"]: c for c in checks}
 
@@ -168,5 +216,24 @@ class UniFiAdapter(RouterAdapter):
                 "flows": good("flows"),
                 "app_usage": good("app_usage") or good("classic_client_dpi"),
             },
+            "findings": findings,
+            "flow_samples": flow_samples,
             "checks": checks,
         }
+
+    def _dpi_names(self) -> dict:
+        """App id -> name, from the official API's application list."""
+        names = {}
+        while len(names) < 20000:
+            status, payload, _ = self._request(
+                "GET", "/integration/v1/dpi/applications?limit=200&offset=%d"
+                % len(names))
+            rows = payload.get("data") if isinstance(payload, dict) else None
+            if not rows:
+                break
+            before = len(names)
+            for row in rows:
+                names[row.get("id")] = row.get("name")
+            if len(names) == before:
+                break
+        return names
