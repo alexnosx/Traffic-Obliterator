@@ -1,0 +1,172 @@
+"""Ubiquiti UniFi adapter (UniFi OS consoles: Dream Router, Dream Machine,
+Cloud Gateway, Express).
+
+Read-only. Every request here is a query; nothing changes router settings.
+Authentication is a local API key created in the UniFi Network app under
+Integrations, sent in the X-API-KEY header.
+"""
+from __future__ import annotations
+
+import json
+import ssl
+import time
+import urllib.error
+import urllib.request
+from typing import Any, Optional, Tuple
+
+from .base import RouterAdapter
+
+
+def _shape(value: Any, depth: int = 0) -> Any:
+    """Structure of a response without its content."""
+    if isinstance(value, dict):
+        if depth >= 5:
+            return "{...}"
+        return {k: _shape(v, depth + 1) for k, v in list(value.items())[:80]}
+    if isinstance(value, list):
+        return {"_list_len": len(value),
+                "_item": _shape(value[0], depth + 1) if value else None}
+    return type(value).__name__
+
+
+def _sample(value: Any, depth: int = 0) -> Any:
+    """A small, trimmed excerpt of a response."""
+    if isinstance(value, dict):
+        if depth >= 6:
+            return "{...}"
+        return {k: _sample(v, depth + 1) for k, v in list(value.items())[:80]}
+    if isinstance(value, list):
+        return [_sample(v, depth + 1) for v in value[:2]]
+    if isinstance(value, str) and len(value) > 120:
+        return value[:120] + "..."
+    return value
+
+
+def _count(value: Any) -> Optional[int]:
+    if isinstance(value, list):
+        return len(value)
+    if isinstance(value, dict):
+        for key in ("data", "flows", "clients", "client_usage_by_app"):
+            if isinstance(value.get(key), list):
+                return len(value[key])
+    return None
+
+
+class UniFiAdapter(RouterAdapter):
+    name = "unifi"
+    label = "Ubiquiti UniFi (UniFi OS consoles)"
+    # Filled in once the probe confirms what this firmware exposes.
+    capabilities = frozenset()
+
+    def __init__(self, config: dict):
+        super().__init__(config)
+        host = str(config.get("host", "")).strip().rstrip("/")
+        if not host:
+            raise SystemExit('config.json: "host" is empty.')
+        if not host.startswith("http"):
+            host = "https://" + host
+        self.host = host
+        self.base = host + "/proxy/network"
+        self.site = config.get("site", "default")
+        self.api_key = config["api_key"]
+        # UniFi consoles ship with a self-signed certificate, so
+        # verification is off by default for this LAN-only connection.
+        context = None if config.get("verify_tls") else ssl._create_unverified_context()
+        # The router is on the LAN: always connect directly, never via a proxy.
+        self._opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=context),
+        )
+
+    def _request(self, method: str, path: str, body: Any = None,
+                 timeout: int = 20) -> Tuple[Optional[int], Any, str]:
+        data = None
+        headers = {"X-API-KEY": self.api_key, "Accept": "application/json"}
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(self.base + path, data=data,
+                                     headers=headers, method=method)
+        try:
+            with self._opener.open(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+                status = resp.status
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:300]
+            return exc.code, None, detail or exc.reason
+        except Exception as exc:  # unreachable host, timeout, TLS failure
+            return None, None, "%s: %s" % (type(exc).__name__, exc)
+        try:
+            return status, json.loads(raw), ""
+        except ValueError:
+            return status, None, "Not JSON: " + raw[:200]
+
+    def probe(self) -> dict:
+        now = int(time.time() * 1000)
+        day_ago = now - 24 * 3600 * 1000
+        site = self.site
+        checks = []
+
+        def run(check_id, purpose, method, path, body=None):
+            started = time.time()
+            status, payload, error = self._request(method, path, body)
+            ok = status is not None and 200 <= status < 300 and payload is not None
+            checks.append({
+                "id": check_id, "purpose": purpose, "method": method,
+                "path": path, "status": status, "ok": ok,
+                "elapsed_ms": int((time.time() - started) * 1000),
+                "count": _count(payload) if ok else None,
+                "shape": _shape(payload) if ok else None,
+                "sample": _sample(payload) if ok else None,
+                "error": error,
+            })
+            return payload if ok else None
+
+        run("official_info", "Official API reachable, app version",
+            "GET", "/integration/v1/info")
+        sites = run("official_sites", "Official API: sites",
+                    "GET", "/integration/v1/sites")
+        site_id = None
+        if isinstance(sites, dict) and sites.get("data"):
+            site_id = sites["data"][0].get("id")
+        if site_id:
+            run("official_clients", "Official API: connected devices",
+                "GET", "/integration/v1/sites/%s/clients?limit=200" % site_id)
+            run("official_devices", "Official API: UniFi hardware",
+                "GET", "/integration/v1/sites/%s/devices" % site_id)
+        run("flows", "Per-device destinations (the Flows page)",
+            "POST", "/v2/api/site/%s/traffic-flows" % site, {})
+        run("app_usage", "Per-device usage by application (the Activity page)",
+            "GET", "/v2/api/site/%s/traffic?start=%d&end=%d&includeUnidentified=true"
+            % (site, day_ago, now))
+        run("clients_active", "Internal API: active devices with details",
+            "GET", "/v2/api/site/%s/clients/active" % site)
+        run("clients_history", "Internal API: devices seen in last 24h",
+            "GET", "/v2/api/site/%s/clients/history?withinHours=24" % site)
+        run("classic_clients", "Classic API: connected devices",
+            "GET", "/api/s/%s/stat/sta" % site)
+        run("classic_client_dpi", "Classic API: per-device app totals",
+            "GET", "/api/s/%s/stat/stadpi" % site)
+        run("classic_site_dpi", "Classic API: site app totals",
+            "GET", "/api/s/%s/stat/sitedpi" % site)
+
+        by_id = {c["id"]: c for c in checks}
+
+        def good(check_id):
+            c = by_id.get(check_id)
+            return bool(c and c["ok"])
+
+        reachable = any(c["status"] is not None for c in checks)
+        return {
+            "adapter": self.name,
+            "host": self.host,
+            "ran_at_ms": now,
+            "reachable": reachable,
+            "verdict": {
+                "devices": good("official_clients") or good("clients_active")
+                           or good("classic_clients"),
+                "flows": good("flows"),
+                "app_usage": good("app_usage") or good("classic_client_dpi"),
+            },
+            "checks": checks,
+        }
