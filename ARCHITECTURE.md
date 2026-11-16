@@ -68,7 +68,7 @@ update can change them without notice.
 | `netdash/survey/` | Rules that produce flags, since-last-open report | Planned |
 | `netdash/summaries.py` | Template sentences per device | Planned |
 | `netdash/llm/` | Local model client, case builder, answer checks | Planned |
-| `netdash/web/` | Local server, JSON endpoints, the page | Planned |
+| `netdash/web/` | Local server, JSON endpoints, the page | Built |
 
 The core (store, collector, rules, web) sees only the records in
 `base.py`.
@@ -82,13 +82,20 @@ The core (store, collector, rules, web) sees only the records in
 | `app_usage` | mac, app_key, window_start, window_end | bytes up, bytes down, active seconds | collector |
 | `flows` | flow_id | time, device mac, remote ip, port, protocol, service, country, bytes, direction, action, policy, count | collector |
 | `sync_state` | source | last good sync | collector |
+| `synced_hours` | hour | which hours of app usage were read | collector |
 | `sessions` | id | when a report was shown | web server, Phase 3 |
 | `flags` | rule, device, subject, day | severity, explanation | rules, Phase 3 |
 | `analyses` | flag, prompt version | model name, answer | llm, Phase 4 |
 
 `flows.flow_id` is the router's own id. Inbound flows from the
 internet name the router itself as the device; it is not in
-`devices`. Every row in `devices`,
+`devices`.
+
+An hour that was read and has no rows is a quiet hour and is shown as
+zero. An hour that was never read is shown as "no data".
+
+Each adapter names the block policies that are routine noise. The
+page counts those and does not list them. Every row in `devices`,
 `app_usage` and `flows` also records when it was first stored; the
 report goes by that time.
 
@@ -140,6 +147,11 @@ and opens the browser. A second double-click finds the server running
 and only opens the browser. Closing the launcher window stops the
 server. Nothing runs in the background.
 
+The server handles one request at a time, so the database needs no
+locking. The page's "Sync now" button runs a sync inside the server,
+and the outcome of the last sync is kept in memory for the page to
+show.
+
 ## Security and privacy
 
 - The API key lives in `config.json`; history lives in `data/`. Both
@@ -156,6 +168,12 @@ server. Nothing runs in the background.
   reading.
 - The web server binds 127.0.0.1, answers only requests whose Host
   header is 127.0.0.1 or localhost, and has no login.
+- The one request that changes anything, "Sync now", must come from
+  the page's own origin and carry JSON, which another site cannot
+  make a browser send.
+- The page runs no inline script and loads nothing from outside
+  (content security policy `default-src 'self'`). Names that come from
+  the network are written as text, never as HTML.
 - The model advises. Case content is declared as data in the prompt,
   and no model output triggers an action.
 

@@ -4,7 +4,7 @@ A local dashboard for your home network. It runs on your own computer,
 reads from your router, and keeps its data in a local database. Nothing
 is sent anywhere else.
 
-Status: connection test and collector. The dashboard page comes next.
+Status: connection test, collector and dashboard page.
 
 ## Setup
 
@@ -12,6 +12,8 @@ Status: connection test and collector. The dashboard page comes next.
 2. Open `config.json` and fill in your router details. If the file is
    missing, copy `config.example.json` to `config.json`.
 3. Double-click `Test Router Connection.bat`.
+4. Double-click `Open Dashboard.bat`. It reads the router, then opens
+   the page in your browser. Close its window to stop it.
 
 `config.json` holds your router key and `data/` holds your network
 history. Both are listed in `.gitignore`. Do not share either one.
@@ -23,6 +25,9 @@ history. Both are listed in `.gitignore`. Do not share either one.
     netdash/probe.py            read-only connection test
     netdash/collector.py        one sync run: python -m netdash.collector
     netdash/store.py            the local database, data/netdash.db
+    netdash/web/server.py       the local page, http://127.0.0.1:8377/
+    netdash/web/queries.py      what the page shows, read from the database
+    netdash/web/static/         the page itself
     netdash/config.py           config loading
     tests/                      python -m unittest discover -s tests -t .
 

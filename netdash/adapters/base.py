@@ -79,6 +79,9 @@ class RouterAdapter(ABC):
     name = "base"                   # value used in config.json
     label = "Base adapter"          # shown to people
     capabilities: frozenset = frozenset()
+    # Block policies that fire constantly and mean nothing on their own.
+    # The page folds them away.
+    routine_policies: frozenset = frozenset()
 
     def __init__(self, config: dict):
         self.config = config

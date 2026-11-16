@@ -53,7 +53,7 @@ Destinations (who each device talked to) are not in version one.
 |---|---|---|---|
 | 0. Connection test | What the key can read | Done | None |
 | 1. Collector and database | History on the PC | Built 2026-11-16, gate open | Owner checks two numbers in the router UI |
-| 2. Dashboard page | The page | 2 sessions | None |
+| 2. Dashboard page | The page | Built 2026-11-16, gate open | Owner double-clicks the launcher |
 | 3. Report and summaries | Flags, report, summaries | 1 to 2 sessions | 48 hour gap for the gate |
 | 4. Model analysis | Written breakdown of flags | 2 sessions | Owner reviews 10 cases |
 | Later | NetFlow destinations, hostnames, blocking, second router | Each its own plan | |
@@ -132,9 +132,19 @@ Codex gate review (PHASE_1_GATE_REVIEW.md), what was taken:
   header is 127.0.0.1 or localhost.
 - The page shows the time of the last good sync. Hours or days with
   no data are shown as "no data", never as zero.
+- A "Sync now" button is the only request that changes anything. The
+  server accepts it only from its own page.
 
 Gate: double-click works from a cold start, the page loads in under
 2 seconds on a week of data, and a failed sync is visible on the page.
+
+Gate status, 2026-11-16:
+
+| Gate | Result |
+|---|---|
+| Cold start | The command the launcher runs answers after 11.9 seconds, sync included. A second launch finds it in 0.2 seconds and starts nothing. The double-click itself is the owner's check |
+| Page load | Pass. 25 ms to load, data on screen at 40 ms, with 8,557 usage rows and 4,363 flows stored |
+| Failed sync visible | Pass, by test, and seen on the page against a fake router whose flow source fails |
 
 ## Phase 3. Report and summaries
 

@@ -28,11 +28,15 @@ CREATE TABLE IF NOT EXISTS flows (
     stored_ms INTEGER);
 CREATE TABLE IF NOT EXISTS sync_state (
     source TEXT PRIMARY KEY, last_good_ms INTEGER);
+CREATE TABLE IF NOT EXISTS synced_hours (
+    hour_ms INTEGER PRIMARY KEY);
 """
 
 
 def open_db(path) -> sqlite3.Connection:
-    db = sqlite3.connect(str(path))
+    # The web server uses the connection from its serving thread, one
+    # request at a time.
+    db = sqlite3.connect(str(path), check_same_thread=False)
     db.executescript(SCHEMA)
     return db
 
@@ -89,6 +93,18 @@ def last_good(db, source: str) -> Optional[int]:
 def set_last_good(db, source: str, now_ms: int) -> None:
     _upsert(db, "sync_state", ["source"],
             dict(source=source, last_good_ms=now_ms))
+
+
+def mark_hour_synced(db, hour_ms: int) -> None:
+    """An hour of app usage was read from the router. An hour that was
+    read and has no rows is a quiet hour; one never read is unknown."""
+    db.execute("INSERT OR IGNORE INTO synced_hours (hour_ms) VALUES (?)", (hour_ms,))
+
+
+def synced_hours(db, since_ms: int, until_ms: int) -> set:
+    return {row[0] for row in db.execute(
+        "SELECT hour_ms FROM synced_hours WHERE hour_ms >= ? AND hour_ms < ?",
+        (since_ms, until_ms))}
 
 
 def counts(db) -> dict:

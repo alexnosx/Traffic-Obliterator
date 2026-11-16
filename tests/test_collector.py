@@ -19,6 +19,8 @@ class FakeAdapter(RouterAdapter):
         self.usage_windows = []
         self.flow_ranges = []
         self.break_flows_after = None
+        self.quiet_network = False
+        self.break_usage_after = None
 
     def probe(self):
         return {}
@@ -27,7 +29,12 @@ class FakeAdapter(RouterAdapter):
         return [Device(mac="aa:aa", name="TV")]
 
     def get_app_usage(self, since_ms, until_ms):
+        if self.break_usage_after is not None and \
+                len(self.usage_windows) >= self.break_usage_after:
+            raise RouterError("router stopped answering")
         self.usage_windows.append((since_ms, until_ms))
+        if self.quiet_network:
+            return []
         return [AppUsage(device_mac="aa:aa", app_key="app-1", app="Netflix",
                          bytes_down=100, start_ms=since_ms, end_ms=until_ms)]
 
@@ -119,6 +126,20 @@ class CollectorTest(unittest.TestCase):
         self.assertTrue(report["devices"]["ok"] and report["app_usage"]["ok"])
         self.assertEqual(store.last_good(self.db, "devices"), NOW)
         self.assertEqual(store.counts(self.db)["app_usage"], 7 * 24)
+
+    def test_an_hour_with_no_traffic_is_still_recorded_as_read(self):
+        self.adapter.quiet_network = True
+        collector.sync(self.adapter, self.db, NOW)
+        self.assertEqual(store.counts(self.db)["app_usage"], 0)
+        hours = store.synced_hours(self.db, TOP - 7 * DAY, TOP)
+        self.assertEqual(len(hours), 7 * 24)
+        self.assertEqual((min(hours), max(hours)), (TOP - 7 * DAY, TOP - HOUR))
+
+    def test_hours_of_a_failed_usage_sync_are_not_recorded_as_read(self):
+        self.adapter.break_usage_after = 3
+        report = collector.sync(self.adapter, self.db, NOW)
+        self.assertFalse(report["app_usage"]["ok"])
+        self.assertEqual(store.synced_hours(self.db, 0, NOW), set())
 
     def test_a_source_the_router_cannot_feed_is_skipped(self):
         self.adapter.capabilities = frozenset({CAP_DEVICES})

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home network</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Home network</h1>
+  <nav>
+    <a href="#/" data-view="overview">Overview</a>
+    <a href="#/devices" data-view="devices">Devices</a>
+    <a href="#/blocked" data-view="blocked">Blocked</a>
+  </nav>
+  <div id="sync">
+    <span id="sync-state"></span>
+    <button id="sync-now" type="button">Sync now</button>
+  </div>
+</header>
+<div id="alert" role="alert" hidden></div>
+<main id="view"></main>
+<div id="tip" role="tooltip" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,165 @@
+import contextlib
+import http.client
+import http.server
+import io
+import json
+import threading
+import unittest
+
+from netdash import store
+from netdash.web import server
+from tests.test_collector import FakeAdapter
+
+
+class ServerTest(unittest.TestCase):
+    def setUp(self):
+        self.db = store.open_db(":memory:")
+        self.addCleanup(self.db.close)
+        self.adapter = FakeAdapter()
+        self.app = server.App(self.db, self.adapter)
+        self.httpd = server.make_server(self.app, port=0)
+        self.port = self.httpd.server_address[1]
+        thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+
+    def request(self, method, path, headers=None, body=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(connection.close)
+        connection.request(method, path, body=body, headers=headers or {})
+        response = connection.getresponse()
+        raw = response.read()
+        is_json = "json" in (response.getheader("Content-Type") or "")
+        return response, json.loads(raw) if is_json else raw
+
+    def post_sync(self, **headers):
+        headers.setdefault("Content-Type", "application/json")
+        return self.request("POST", "/api/sync", headers=headers, body="{}")
+
+    def test_status_names_the_app(self):
+        response, body = self.request("GET", "/api/status")
+        self.assertEqual((response.status, body["app"]), (200, "netdash"))
+
+    def test_a_request_for_another_host_name_is_refused(self):
+        response, _ = self.request("GET", "/api/status", {"Host": "evil.example"})
+        self.assertEqual(response.status, 403)
+
+    def test_localhost_is_accepted_as_a_host_name(self):
+        response, _ = self.request("GET", "/api/status",
+                                   {"Host": "localhost:%d" % self.port})
+        self.assertEqual(response.status, 200)
+
+    def test_overview_is_served_as_json(self):
+        response, body = self.request("GET", "/api/overview")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(len(body["timeline"]), 7 * 24)
+
+    def test_an_unknown_path_is_not_found(self):
+        response, _ = self.request("GET", "/etc/passwd")
+        self.assertEqual(response.status, 404)
+
+    def test_an_unknown_device_is_not_found(self):
+        response, _ = self.request("GET", "/api/device?mac=zz:zz")
+        self.assertEqual(response.status, 404)
+
+    def test_a_known_device_is_served(self):
+        self.post_sync()
+        response, body = self.request("GET", "/api/device?mac=aa:aa")
+        self.assertEqual((response.status, body["device"]["name"]), (200, "TV"))
+
+    def test_the_page_is_served_and_allows_no_scripts_from_elsewhere(self):
+        response, body = self.request("GET", "/")
+        self.assertEqual(response.status, 200)
+        self.assertIn("text/html", response.getheader("Content-Type"))
+        self.assertEqual(response.getheader("Content-Security-Policy"), "default-src 'self'")
+        self.assertIn(b"app.js", body)
+
+    def test_the_script_and_the_style_sheet_are_served(self):
+        for path, kind in (("/app.js", "javascript"), ("/style.css", "css")):
+            response, _ = self.request("GET", path)
+            self.assertEqual(response.status, 200)
+            self.assertIn(kind, response.getheader("Content-Type"))
+
+    def test_sync_runs_a_sync_and_reports_it(self):
+        response, body = self.post_sync()
+        self.assertEqual(response.status, 200)
+        self.assertTrue(body["report"]["devices"]["ok"])
+        self.assertEqual(store.counts(self.db)["devices"], 1)
+
+    def test_the_last_sync_stays_visible_in_status(self):
+        self.post_sync()
+        _, body = self.request("GET", "/api/status")
+        self.assertTrue(body["last_sync"]["report"]["flows"]["ok"])
+        self.assertEqual(sorted(body["last_good"]), ["app_usage", "devices", "flows"])
+
+    def test_a_failed_sync_is_visible_in_status_with_its_reason(self):
+        self.adapter.break_flows_after = 0
+        self.post_sync()
+        _, body = self.request("GET", "/api/status")
+        flows = body["last_sync"]["report"]["flows"]
+        self.assertFalse(flows["ok"])
+        self.assertIn("router stopped answering", flows["error"])
+        self.assertNotIn("flows", body["last_good"])
+
+    def test_sync_asked_for_by_another_site_is_refused_and_does_not_run(self):
+        response, _ = self.post_sync(Origin="http://evil.example")
+        self.assertEqual(response.status, 403)
+        self.assertEqual(self.adapter.flow_ranges, [])
+
+    def test_sync_sent_as_a_plain_form_is_refused_and_does_not_run(self):
+        response, _ = self.post_sync(**{"Content-Type": "text/plain"})
+        self.assertEqual(response.status, 415)
+        self.assertEqual(self.adapter.flow_ranges, [])
+
+    def test_sync_from_the_page_itself_is_accepted(self):
+        response, _ = self.post_sync(Origin="http://127.0.0.1:%d" % self.port)
+        self.assertEqual(response.status, 200)
+
+    def test_a_second_server_cannot_start_on_the_same_port(self):
+        with self.assertRaises(OSError):
+            server.make_server(self.app, port=self.port)
+
+    def test_a_running_dashboard_is_recognised(self):
+        self.assertTrue(server.is_running(self.port))
+
+    def errors_printed_for(self, error):
+        printed = io.StringIO()
+        with contextlib.redirect_stderr(printed):
+            try:
+                raise error
+            except type(error):
+                self.httpd.handle_error(None, ("127.0.0.1", 1))
+        return printed.getvalue()
+
+    def test_a_browser_that_gave_up_is_not_reported_as_a_crash(self):
+        self.assertEqual(self.errors_printed_for(ConnectionAbortedError("gone")), "")
+
+    def test_a_real_fault_in_a_request_is_still_reported(self):
+        self.assertIn("ZeroDivisionError", self.errors_printed_for(ZeroDivisionError("bug")))
+
+
+class ForeignPortTest(unittest.TestCase):
+    def test_another_program_on_the_port_is_not_taken_for_the_dashboard(self):
+        class Other(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"hi")
+
+            def log_message(self, *args):
+                pass
+
+        other = http.server.HTTPServer(("127.0.0.1", 0), Other)
+        thread = threading.Thread(target=other.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(other.server_close)
+        self.addCleanup(other.shutdown)
+        self.assertFalse(server.is_running(other.server_address[1]))
+
+
+if __name__ == "__main__":
+    unittest.main()

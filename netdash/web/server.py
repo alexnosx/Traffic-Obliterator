@@ -1,0 +1,171 @@
+"""Local web server for the dashboard. It answers on 127.0.0.1 only, and
+only requests addressed to 127.0.0.1 or localhost.
+
+Run: python -m netdash.web.server   (or double-click "Open Dashboard.bat")
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from .. import collector, store
+from ..adapters import load_adapter
+from ..config import DATA_DIR, load_config
+from . import queries
+
+PORT = 8377
+STATIC = Path(__file__).resolve().parent / "static"
+FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+}
+
+
+class App:
+    """What a request needs: the database, the router adapter, and the
+    outcome of the last sync this server ran."""
+
+    def __init__(self, db, adapter):
+        self.db = db
+        self.adapter = adapter
+        self.last_sync = None
+
+    def sync(self) -> dict:
+        now_ms = int(time.time() * 1000)
+        self.last_sync = {"at_ms": now_ms,
+                          "report": collector.sync(self.adapter, self.db, now_ms)}
+        return self.last_sync
+
+    def get(self, path: str, query: dict):
+        now_ms = int(time.time() * 1000)
+        routine = self.adapter.routine_policies
+        if path == "/api/status":
+            return dict(queries.status(self.db), app="netdash", now_ms=now_ms,
+                        last_sync=self.last_sync)
+        if path == "/api/overview":
+            return queries.overview(self.db, now_ms, routine)
+        if path == "/api/devices":
+            return queries.devices(self.db, now_ms)
+        if path == "/api/device":
+            return queries.device(self.db, query.get("mac", [""])[0], now_ms, routine)
+        if path == "/api/blocked":
+            return queries.blocked(self.db, now_ms, routine)
+        return None
+
+
+class _Handler(BaseHTTPRequestHandler):
+    app = None  # set by make_server
+
+    def _own_names(self) -> tuple:
+        port = self.server.server_address[1]
+        return "127.0.0.1:%d" % port, "localhost:%d" % port
+
+    def _send(self, status: int, body: bytes = b"", content_type: str = "") -> None:
+        self.send_response(status)
+        if content_type:
+            self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        # The page loads its script and style from this server and from
+        # nowhere else, and runs no inline script.
+        self.send_header("Content-Security-Policy", "default-src 'self'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, payload) -> None:
+        self._send(200, json.dumps(payload).encode(), "application/json")
+
+    def do_GET(self):
+        if self.headers.get("Host") not in self._own_names():
+            return self._send(403)
+        url = urlsplit(self.path)
+        if url.path in FILES:
+            name, content_type = FILES[url.path]
+            return self._send(200, (STATIC / name).read_bytes(), content_type)
+        payload = self.app.get(url.path, parse_qs(url.query))
+        if payload is None:
+            return self._send(404)
+        self._json(payload)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        names = self._own_names()
+        # A page on another site can make the browser send a request
+        # here. It cannot fake the Origin, and it cannot send JSON.
+        origin = self.headers.get("Origin")
+        if self.headers.get("Host") not in names or (
+                origin is not None and origin not in ["http://" + n for n in names]):
+            return self._send(403)
+        if self.headers.get("Content-Type") != "application/json":
+            return self._send(415)
+        if urlsplit(self.path).path != "/api/sync":
+            return self._send(404)
+        self._json(self.app.sync())
+
+    def log_message(self, *args):
+        pass
+
+
+class _Server(HTTPServer):
+    # Requests are handled one at a time, so the database needs no lock.
+    # A second dashboard must fail to bind instead of sharing the port.
+    allow_reuse_address = False
+
+    def handle_error(self, request, client_address):
+        # A browser that gave up on a request is not a fault.
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
+
+def make_server(app: App, port: int = PORT) -> HTTPServer:
+    return _Server(("127.0.0.1", port), type("Handler", (_Handler,), {"app": app}))
+
+
+def is_running(port: int = PORT) -> bool:
+    """True if a dashboard already answers on the port."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open("http://127.0.0.1:%d/api/status" % port, timeout=15) as reply:
+            return json.load(reply).get("app") == "netdash"
+    except Exception:
+        return False
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    url = "http://127.0.0.1:%d/" % PORT
+    show = (lambda: None) if "--no-browser" in argv else (lambda: webbrowser.open(url))
+    if is_running():
+        print("The dashboard is already running. Opening it.")
+        show()
+        return 0
+    adapter = load_adapter(load_config()["router"])
+    DATA_DIR.mkdir(exist_ok=True)
+    app = App(store.open_db(DATA_DIR / "netdash.db"), adapter)
+    try:
+        httpd = make_server(app)
+    except OSError:
+        print("Port %d is in use by another program. Close it and try again." % PORT)
+        return 1
+    print("Reading the router ...")
+    for line in collector.describe(app.sync()["report"]):
+        print(line)
+    print("\nDashboard: %s" % url)
+    print("Close this window to stop it.")
+    show()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -37,6 +37,7 @@ def _app_usage(adapter, db, now_ms, last_good):
     start = max(_since(last_good, now_ms), top - USAGE_REACH) // HOUR * HOUR
     for hour in range(start, top, HOUR):
         store.upsert_app_usage(db, adapter.get_app_usage(hour, hour + HOUR), now_ms)
+        store.mark_hour_synced(db, hour)
 
 
 def _flows(adapter, db, now_ms, last_good):
@@ -70,16 +71,21 @@ def sync(adapter, db, now_ms: Optional[int] = None) -> dict:
     return report
 
 
+def describe(report: dict) -> list:
+    """A sync report as lines for the console."""
+    return ["  %-12s %s" % (source, "%d rows added" % result["added"] if result["ok"]
+                            else "FAILED  %s" % result["error"])
+            for source, result in report.items()]
+
+
 def main() -> int:
     adapter = load_adapter(load_config()["router"])
     DATA_DIR.mkdir(exist_ok=True)
     db = store.open_db(DATA_DIR / "netdash.db")
     started = time.time()
     report = sync(adapter, db)
-    for source, result in report.items():
-        outcome = ("%d rows added" % result["added"] if result["ok"]
-                   else "FAILED  %s" % result["error"])
-        print("  %-12s %s" % (source, outcome))
+    for line in describe(report):
+        print(line)
     print("  %-12s %s" % ("stored now", store.counts(db)))
     print("  %-12s %.0f seconds" % ("took", time.time() - started))
     db.close()

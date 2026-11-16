@@ -68,6 +68,8 @@ class UniFiAdapter(RouterAdapter):
     label = "Ubiquiti UniFi (UniFi OS consoles)"
     # As measured on a Dream Router 7, which logs blocked flows only.
     capabilities = frozenset({CAP_DEVICES, CAP_APP_USAGE, CAP_BLOCKED, CAP_BACKFILL})
+    # Stray packets from connections that had already closed.
+    routine_policies = frozenset({"Block Invalid Traffic"})
 
     def __init__(self, config: dict):
         super().__init__(config)
