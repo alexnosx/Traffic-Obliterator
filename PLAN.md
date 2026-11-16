@@ -1,39 +1,32 @@
-# Implementation plan (draft 2, 2026-11-16)
+# Implementation plan (draft 3, 2026-11-16)
 
-Replaces draft 1. ARCHITECTURE.md explains how the system works and
+Replaces draft 2. ARCHITECTURE.md explains how the system works and
 holds the measurements this plan relies on.
 
-## What changed since draft 1
+## What changed since draft 2
 
-1. The router (UniFi Dream Router 7) logs blocked flows only. Draft 1
-   assumed the flow log would show where each device called. It cannot.
-2. Per-device application usage, with names, is readable. That becomes
-   the backbone of version one.
-3. Allowed traffic exists only as a NetFlow stream. Whether it is good
-   enough is being tested.
+1. Version one is cut to the simplest thing that works: devices, app
+   usage and blocked traffic, read from the router API. The owner's
+   rule is simple and robust first.
+2. NetFlow is parked. The test shows it works, but it brings an
+   always-on listener and about 1.2 million records a day. It gets its
+   own plan after version one works.
+3. Codex reviewed draft 2 (CODEX_REVIEW.md). The table at the end says
+   what was taken and what was not.
+
+## The rule for what gets in
+
+A feature or a review finding gets into version one only if, without
+it, the page would show wrong data, a run would break, or the key or
+the data would leak. Everything else waits.
 
 ## Open decisions
 
 | # | Decision | Recommendation | Settled by |
 |---|---|---|---|
-| D1 | Destination source | Adopt NetFlow only if it passes the four criteria below | NetFlow test, in progress |
-| D2 | Version one without destinations | Yes. Build Phases 1 to 3 now, they do not depend on D1 | Owner |
-| D3 | Always-on component | Only with NetFlow | Follows D1 |
-| D4 | Known-destinations source | Undecided | Before Phase 4 |
-| D5 | Roles | Assumed: Claude builds, Codex reviews at each gate, the owner approves each commit | Owner |
-
-### D1 criteria for adopting NetFlow
-
-| # | Criterion | Pass |
-|---|---|---|
-| 1 | Records name the local device | At least 90 percent of outbound records carry a private source address or a source MAC |
-| 2 | Export is complete with Sampling Mode Off | Bytes in a 10 minute capture within 20 percent of the router's own WAN counters for the same window |
-| 3 | The router copes | No slowdown noticed by the owner, router CPU below 70 percent during the capture |
-| 4 | Volume is storable | Projected database growth under 500 MB a month |
-
-If any criterion fails, version one ships without destinations and the
-question moves to Phase 5 (DNS logging, or a gateway that logs allowed
-flows).
+| D1 | Use a view-only API key | Yes, if it reads the same endpoints. A stolen key could then only read | Owner creates the key, probe is re-run |
+| D2 | Roles | Assumed: Claude builds, Codex reviews at each gate, the owner approves each commit | Owner |
+| D3 | NetFlow in version one | Decided: off. Switched on by hand when a device needs investigating | Owner, 2026-11-16 |
 
 ## Goal
 
@@ -42,13 +35,11 @@ every device on the home network, which applications it used and how
 much, what the router blocked, what changed since the page was last
 opened, and a short written summary per device.
 
-Destinations (who each device talked to, marked okay or not okay) are
-added only if D1 passes.
+Destinations (who each device talked to) are not in version one.
 
 ## Principles
 
-1. Read-only toward the router API. NetFlow is a router setting the
-   owner switches on by hand.
+1. Read-only toward the router. Queries only.
 2. Rules detect, the model explains, the owner decides. No model
    output ever triggers an action.
 3. Everything stays on the PC. The page is served on 127.0.0.1 only.
@@ -58,21 +49,18 @@ added only if D1 passes.
 
 ## Phases at a glance
 
-| Phase | Delivers | Build | Calendar wait | Depends on |
-|---|---|---|---|---|
-| 0. Connection test | What the key can read | Done | None | None |
-| 0b. NetFlow test | D1 answer | Listener done | One 10 minute capture | Owner enables NetFlow |
-| 1. Collector and database | History on the PC | 1 to 2 sessions | 24 hours for the gate | Review of this plan |
-| 2. Dashboard page | The page | 2 sessions | None | Phase 1 |
-| 3. Survey and summaries | Flags, report, summaries | 2 sessions | 48 hour gap for the gate | Phase 2 |
-| N. NetFlow ingest | Destinations | 2 sessions | 24 hours for the gate | D1 passes, Phase 1 |
-| 4. Model analysis | Written breakdown of flags | 2 sessions | Owner reviews 10 cases | Phase 3 |
-| 5. Later | See below | Each its own decision | | |
+| Phase | Delivers | Build | Calendar wait |
+|---|---|---|---|
+| 0. Connection test | What the key can read | Done | None |
+| 1. Collector and database | History on the PC | 1 to 2 sessions | 24 hours for the gate |
+| 2. Dashboard page | The page | 2 sessions | None |
+| 3. Report and summaries | Flags, report, summaries | 1 to 2 sessions | 48 hour gap for the gate |
+| 4. Model analysis | Written breakdown of flags | 2 sessions | Owner reviews 10 cases |
+| Later | NetFlow destinations, hostnames, blocking, second router | Each its own plan | |
 
-A working version one (Phases 1 to 3) is 5 to 6 build sessions plus
-72 hours of gate waits. At one session a day, the waits overlap with
-the building and version one lands about a week after the first
-session.
+Version one (Phases 1 to 3) is 4 to 6 build sessions plus 72 hours of
+gate waits. At one session a day it lands about a week after the
+first session.
 
 Timing matters for Phase 1. If the router's retention settings mean
 what they say, hourly history older than 7 days is thinned to daily.
@@ -81,109 +69,135 @@ without a first sync after that loses one day of hourly history.
 
 ## Phase 0. Connection test (done)
 
-All 11 checks pass. Devices, app usage, app names and blocked flows
-are readable with the API key. Allowed flows are not recorded.
-
-## Phase 0b. NetFlow test (in progress)
-
-A listener records what the router exports for 10 minutes and decodes
-it. Gate: the four D1 criteria are answered with numbers.
+Devices, app usage, app names and blocked flows are readable with the
+API key. Allowed flows are not recorded by this router. The probe now
+reports that as "Where each device calls: NOT available".
 
 ## Phase 1. Collector and database
 
 - Adapter contract changes listed in ARCHITECTURE.md.
 - UniFi adapter: `get_devices`, `get_app_usage`, `get_flows` (blocked),
   app name catalog.
-- SQLite store with keyed, idempotent writes.
-- Collector: sync each source from its cursor.
+- SQLite store with keyed writes.
+- Collector with four sync rules:
+  1. A run fixes "now" once and uses it as the upper bound of every
+     query.
+  2. A run reads everything since the last good run, and always at
+     least the last 24 hours. Rows are keyed, so reading a row again
+     replaces it and never adds one.
+  3. Each source is written in one transaction. The "last good sync"
+     time moves only when that transaction commits.
+  4. App usage is stored at one resolution: hourly if the first task
+     verifies it, otherwise daily. Never both.
 - First task: one query to verify that app usage can be read in
-  hour-sized windows over the last 7 days. If not, windows are daily
-  and the odd-hours rule in Phase 3 is dropped.
+  hour-sized windows over the last 7 days.
 - Tests run against a fake adapter and recorded responses with device
   names and addresses replaced.
 
 Gate:
 1. A second sync right after the first adds 0 rows.
-2. Device count equals the router UI.
-3. For one 24 hour window, per-device traffic is within 5 percent of
+2. A sync killed halfway leaves the database as it was.
+3. Device count equals the router UI.
+4. For one 24 hour window, per-device traffic is within 5 percent of
    the router's Activity page.
-4. Blocked flow count for that window equals the router's own count.
+5. Blocked flow count for that window equals the router's own count.
 
 ## Phase 2. Dashboard page
 
-- Local server and a launcher that starts it, syncs, opens the browser.
-- Views: overview, devices, one device (apps, hourly timeline, blocked
+- A launcher that starts the local server, syncs, and opens the
+  browser. A second double-click finds the server running and only
+  opens the browser. Closing the launcher window stops the server.
+- Views: overview, devices, one device (apps, timeline, blocked
   traffic), blocked traffic with the routine noise folded away.
-- Sections a router cannot feed are hidden, driven by capabilities.
+- The server answers on 127.0.0.1 only, and only requests whose Host
+  header is 127.0.0.1 or localhost.
+- The page shows the time of the last good sync. Hours or days with
+  no data are shown as "no data", never as zero.
 
-Gate: double-click works from a cold start, and the page loads in
-under 2 seconds on a week of data.
+Gate: double-click works from a cold start, the page loads in under
+2 seconds on a week of data, and a failed sync is visible on the page.
 
-## Phase 3. Survey, report, summaries
+## Phase 3. Report and summaries
 
-| Rule | Data | In version one |
+| Rule | Data | Needs |
 |---|---|---|
-| New device | devices | Yes |
-| New application for a device | app usage | Yes |
-| Upload spike | app usage, bytes up against baseline | Yes |
-| Volume anomaly | app usage against baseline | Yes |
-| Activity outside usual hours | hourly app usage | Yes, if hourly windows are verified |
-| Device hit an owner block rule | blocked flows that are not routine noise | Yes |
-| New destination for a device | allowed flows | Only with D1 |
-| Contact with a destination marked not okay | allowed flows | Only with D1 |
-| New country, unusual port | allowed flows | Only with D1 |
+| New device | devices | Nothing |
+| New application for a device | app usage | Nothing |
+| Upload well above the device's own usual | app usage, bytes up | 7 days of history |
+| Device hit an owner block rule | blocked flows that are not routine noise | Nothing |
 
-- Since-last-open report: what changed, ordered by severity, then a
-  short paragraph per device.
+- The report lists what was stored since the last report the page
+  finished showing. It goes by when a row was stored, not when the
+  event happened, so late rows are not missed.
+- A flag is unique per rule, device, subject and day. Running the
+  rules again adds no duplicates.
 - Summaries from templates, for example: "Samsung TV used 6
-  applications, mostly Netflix and YouTube. 1.2 GB down, 30 MB up,
-  evenings only. Nothing new."
-- Baseline rules stay quiet until a device has 7 days of history.
+  applications, mostly Netflix and YouTube. 1.2 GB down, 30 MB up.
+  Nothing new."
+- Known noise: 4 of the 12 known devices use a randomized MAC
+  address. If a phone rotates it, the phone shows up as a new device.
+
+Deferred: volume anomaly, activity outside usual hours, and every
+rule that needs destinations.
 
 Gate: a seeded test database produces the expected flags, and the
 report is correct after a real gap of at least 48 hours.
-
-## Phase N. NetFlow ingest (only if D1 passes)
-
-- Listener as a scheduled task at logon, accepting datagrams from the
-  router's address only.
-- Records normalized into `flows`, destinations registry with okay and
-  not okay markings and notes.
-- Fixed address for the PC on the router.
-- The three destination rules from the Phase 3 table.
-
-Gate: the listener survives a reboot, 24 hours of records are stored,
-a marking survives a restart, and criterion 2 of D1 holds over 24 hours.
 
 ## Phase 4. Model analysis of flagged cases
 
 - Case builder: one flag becomes one evidence bundle. The bundle in
   `prompts/decompose_flow.md` is rewritten for the evidence that
-  exists: app usage and blocked flows, plus allowed flows with D1.
+  exists: app usage and blocked flows.
 - Ollama client, structured output, answer validation, one retry.
 - "Analyze" button on any flag. Answers stored with model name and
-  prompt version. The suggested marking is advice only.
+  prompt version.
 
-Gate: the owner reviews 10 real cases. Zero invented owners, every
-evidence reference valid, and the write-up useful in at least 8 of 10.
+Gate: the owner reviews 10 real cases. Every evidence reference valid,
+and the write-up useful in at least 8 of 10.
 
-## Phase 5. Later, each item its own decision
+## Later
 
-- Hostnames from a DNS source.
-- Blocking from the dashboard. This ends read-only.
-- A second router adapter, once someone with that router can test it.
-- A gateway that logs allowed flows (UCG Max, UCG Fiber, UDM Pro).
+NetFlow destinations. The 10 minute test with sampling off showed:
+
+| Measured | Result |
+|---|---|
+| Records | 8,602, from 7 devices to 252 destinations |
+| Device identity | Outbound records carry the device's MAC address |
+| Completeness | 245 kB/s against 253 kB/s on the router's WAN counters (windows not exactly matched) |
+| Router load | CPU 21 to 42 percent over three readings, no export-off baseline |
+| Volume | About 1.2 million records a day, so it needs aggregation |
+
+It also needs an always-on listener, a fixed address for the PC, a
+firewall rule, and an answer to who operates an IP address. Codex
+findings 2, 4 and the UDP half of 7 apply when it is picked up.
+
+Also later: hostnames from a DNS source, blocking from the dashboard,
+a second router adapter, a gateway that logs allowed flows.
 
 ## Risks
 
 | Risk | Likelihood | Response |
 |---|---|---|
 | A Network update changes the internal `/v2/api` endpoints | High over a year | Store the Network version, re-run the probe when it changes, fail with a clear message |
-| App usage cannot be read in hourly windows | Medium | Daily windows, drop the odd-hours rule |
-| NetFlow with sampling off loads the router | Medium | D1 criterion 3, fall back to no destinations |
-| NetFlow records show only the router's own address | Medium | D1 criterion 1 |
-| PC is off, NetFlow traffic is lost | Certain | Shown on the page as a gap, never as silence |
-| Dashboard stays closed more than 7 days | Medium | Hourly detail degrades to daily; the page says so |
-| Model invents who owns a destination | High without controls | Known-destinations table, "unknown" as default, validation |
-| Anomaly rules are noisy at first | High | Baseline rules wait for 7 days of history |
+| App usage cannot be read in hourly windows | Medium | Daily resolution |
+| Dashboard stays closed more than 7 days | Medium | Older hours show as "no data" |
+| A sync fails or is cut short | Medium | Sync rules 2 and 3, last good sync shown on the page |
+| The API key is captured on the LAN | Low | https only, redirects refused, view-only key (D1) |
+| A phone rotates its MAC address | Medium | Shows as a new device; accepted for version one |
+| Model invents an explanation | High without controls | Evidence references validated, "unknown" as default |
 | A friend's router exposes less | High | Capability flags, reduced dashboard |
+
+## Codex review of draft 2: what was taken
+
+| # | Finding | Taken | How |
+|---|---|---|---|
+| 1 | Admin key exposed on the LAN | Yes | https only and redirects refused, in code and tested. View-only key is D1. Certificate pinning only if D1 fails. No secret store |
+| 2 | NetFlow test cannot pass the criteria | Parked | With NetFlow |
+| 3 | Sync can advance past incomplete history | Yes, simply | Sync rules 1 to 3. No lateness measurement, no watermark tables |
+| 4 | Record identity for NetFlow | Parked | With NetFlow |
+| 5 | App usage key | Yes | Window end in the key, app key through the adapter, one resolution |
+| 6 | Report after a failed sync | Yes, simply | Report by stored time, unique flags, one launcher instance |
+| 7 | Listener boundaries | In part | Host check on the web server. The UDP half is parked |
+| 8 | Labels and gates | Yes | Probe label fixed, "no data" shown, check count no longer quoted |
+| | Scope cuts | Yes | Volume and usual-hours rules deferred |
+| | Missing risks | In part | Failed sync and MAC rotation added. The rest belongs to NetFlow |

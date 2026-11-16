@@ -37,9 +37,10 @@ def main() -> int:
     verdict = result["verdict"]
     labels = (("devices", "Device list"),
               ("flows", "Where each device calls"),
+              ("blocked_flows", "Blocked traffic"),
               ("app_usage", "Usage by application"))
     for key, label in labels:
-        print("  %-28s %s" % (label, "available" if verdict[key] else "NOT available with this key"))
+        print("  %-28s %s" % (label, "available" if verdict[key] else "NOT available"))
     print("")
     for label, value in result.get("findings", {}).items():
         print("  %-28s %s" % (label, value))

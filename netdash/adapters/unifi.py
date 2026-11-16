@@ -52,6 +52,13 @@ def _count(value: Any) -> Optional[int]:
     return None
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the API key to another address. Refuse it."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class UniFiAdapter(RouterAdapter):
     name = "unifi"
     label = "Ubiquiti UniFi (UniFi OS consoles)"
@@ -63,7 +70,10 @@ class UniFiAdapter(RouterAdapter):
         host = str(config.get("host", "")).strip().rstrip("/")
         if not host:
             raise SystemExit('config.json: "host" is empty.')
-        if not host.startswith("http"):
+        if host.startswith("http://"):
+            raise SystemExit('config.json: "host" must start with https://. '
+                             "The API key is never sent over plain http.")
+        if not host.startswith("https://"):
             host = "https://" + host
         self.host = host
         self.base = host + "/proxy/network"
@@ -74,6 +84,7 @@ class UniFiAdapter(RouterAdapter):
         context = None if config.get("verify_tls") else ssl._create_unverified_context()
         # The router is on the LAN: always connect directly, never via a proxy.
         self._opener = urllib.request.build_opener(
+            _NoRedirect,
             urllib.request.ProxyHandler({}),
             urllib.request.HTTPSHandler(context=context),
         )
@@ -154,11 +165,11 @@ class UniFiAdapter(RouterAdapter):
         # far back the flow history goes, and names for the app numbers.
         findings = {}
         flow_samples = {}
+        kinds = {}
         flows_path = "/v2/api/site/%s/traffic-flows" % site
         first = run("flows_page", "Flows: newest page, 500 requested",
                     "POST", flows_path, {"pageNumber": 0, "pageSize": 500})
         if first and first.get("data"):
-            kinds = {}
             for row in first["data"]:
                 kind = "%s/%s" % (row.get("direction"), row.get("action"))
                 kinds[kind] = kinds.get(kind, 0) + 1
@@ -213,7 +224,10 @@ class UniFiAdapter(RouterAdapter):
             "verdict": {
                 "devices": good("official_clients") or good("clients_active")
                            or good("classic_clients"),
-                "flows": good("flows"),
+                # The endpoint answering is not enough: some routers
+                # log blocked flows only.
+                "flows": any(not kind.endswith("/blocked") for kind in kinds),
+                "blocked_flows": good("flows"),
                 "app_usage": good("app_usage") or good("classic_client_dpi"),
             },
             "findings": findings,
