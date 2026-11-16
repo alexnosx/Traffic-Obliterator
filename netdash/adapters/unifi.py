@@ -96,6 +96,13 @@ class UniFiAdapter(RouterAdapter):
 
     def _request(self, method: str, path: str, body: Any = None,
                  timeout: int = 20) -> Tuple[Optional[int], Any, str]:
+        status, payload, error = self._send(method, path, body, timeout)
+        # Whatever the other end answered, the key never goes into an
+        # error text, which is printed and saved.
+        return status, payload, error.replace(self.api_key, "[key]")
+
+    def _send(self, method: str, path: str, body: Any,
+              timeout: int) -> Tuple[Optional[int], Any, str]:
         data = None
         headers = {"X-API-KEY": self.api_key, "Accept": "application/json"}
         if body is not None:
@@ -125,10 +132,22 @@ class UniFiAdapter(RouterAdapter):
                 method, path.split("?")[0], error or "HTTP %s" % status))
         return payload
 
+    @staticmethod
+    def _rows(payload: Any, key: Optional[str] = None) -> list:
+        """The list an answer must carry. An answer with another shape is
+        a failure, never an empty answer."""
+        rows = payload if key is None else (
+            payload.get(key) if isinstance(payload, dict) else None)
+        if not isinstance(rows, list):
+            raise RouterError("The router's answer has an unexpected shape%s." % (
+                "" if key is None else ': no "%s" list' % key))
+        return rows
+
     def get_devices(self) -> List[Device]:
         site = self.site
-        remembered = self._get("GET", "/v2/api/site/%s/clients/history?withinHours=8760" % site)
-        active = self._get("GET", "/v2/api/site/%s/clients/active" % site)
+        remembered = self._rows(self._get(
+            "GET", "/v2/api/site/%s/clients/history?withinHours=8760" % site))
+        active = self._rows(self._get("GET", "/v2/api/site/%s/clients/active" % site))
         devices = {}
         for online, clients in ((False, remembered), (True, active)):
             for c in clients:
@@ -152,16 +171,16 @@ class UniFiAdapter(RouterAdapter):
             % (self.site, since_ms, until_ms))
         apps, categories = self._app_names()
         rows = []
-        for client in payload.get("client_usage_by_app") or []:
+        for client in self._rows(payload, "client_usage_by_app"):
             mac = client["client"]["mac"]
-            for u in client.get("usage_by_app") or []:
+            for u in self._rows(client, "usage_by_app"):
                 key = (u["category"] << 16) + u["application"]
                 rows.append(AppUsage(
                     device_mac=mac, app_key=str(key),
                     app=apps.get(key) or "Unknown app %d" % key,
                     category=categories.get(u["category"], ""),
-                    bytes_up=u.get("bytes_transmitted", 0),
-                    bytes_down=u.get("bytes_received", 0),
+                    bytes_up=u["bytes_transmitted"],
+                    bytes_down=u["bytes_received"],
                     activity_seconds=u.get("activity_seconds", 0),
                     start_ms=since_ms, end_ms=until_ms))
         return rows
@@ -172,8 +191,9 @@ class UniFiAdapter(RouterAdapter):
             apps = self._dpi_names()
             if not apps:
                 raise RouterError("The router returned an empty app name list.")
-            categories = self._get("GET", "/integration/v1/dpi/categories?limit=200")
-            self._names = (apps, {c["id"]: c["name"] for c in categories.get("data") or []})
+            categories = self._rows(
+                self._get("GET", "/integration/v1/dpi/categories?limit=200"), "data")
+            self._names = (apps, {c["id"]: c["name"] for c in categories})
         return self._names
 
     def get_flows(self, since_ms: int, until_ms: int) -> Iterable[Flow]:
@@ -183,9 +203,13 @@ class UniFiAdapter(RouterAdapter):
             payload = self._get("POST", path, {
                 "timestampFrom": since_ms, "timestampTo": until_ms,
                 "pageNumber": page, "pageSize": 200})
-            for row in payload.get("data") or []:
+            for row in self._rows(payload, "data"):
                 yield self._flow(row)
-            if not payload.get("has_next"):
+            more = payload.get("has_next")
+            if not isinstance(more, bool):
+                raise RouterError("The router's answer does not say whether "
+                                  "more flows follow.")
+            if not more:
                 break
             page += 1
 
@@ -211,7 +235,7 @@ class UniFiAdapter(RouterAdapter):
             bytes_up=to_source if incoming else from_source,
             bytes_down=from_source if incoming else to_source,
             direction=DIRECTIONS.get(row.get("direction"), "local"),
-            action=row.get("action", "allowed"),
+            action=row["action"],
             policy=policies[0].get("name", "") if policies else "",
             count=row.get("count", 1))
 
@@ -351,7 +375,7 @@ class UniFiAdapter(RouterAdapter):
             payload = self._get(
                 "GET", "/integration/v1/dpi/applications?limit=200&offset=%d"
                 % len(names))
-            rows = payload.get("data") if isinstance(payload, dict) else None
+            rows = self._rows(payload, "data")
             if not rows:
                 break
             before = len(names)

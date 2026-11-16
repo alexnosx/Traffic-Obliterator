@@ -108,10 +108,18 @@ Gate status, 2026-11-16:
 | # | Result |
 |---|---|
 | 1 | Pass. The second sync added 0 devices, 0 usage rows and 1 flow, a new one that arrived between the two runs |
-| 2 | Pass, by test |
+| 2 | Pass, by test. Since the Codex gate review this includes an answer that arrives with the wrong shape |
 | 3 | 12 devices, the same set the router API lists. The router UI check is the owner's |
 | 4 | 9 devices, largest difference 0.000 percent against the router API's own 24 hour answer. The Activity page check is the owner's |
 | 5 | Pass. 915 stored, 915 on the router |
+
+Codex gate review (PHASE_1_GATE_REVIEW.md), what was taken:
+
+| # | Finding | Taken | How |
+|---|---|---|---|
+| 1 | An error text can carry the API key | Yes | The key is removed from every error text before it is returned, printed or saved. Raw router messages are kept, they are needed to diagnose a failure |
+| 2 | A wrong-shaped answer passes as an empty one | Yes | Every answer must carry its expected list, and a flow page must say whether more follow. Otherwise the source fails and stores nothing |
+| 3 | A re-read cannot remove rows the router withdrew | No, for now | Measured: 8,557 stored rows re-read 11 minutes later, 0 changed, 0 withdrawn. Deleting on re-read would erase good history if the router thins hours older than 7 days. To be measured again after 2026-11-17 21:00, when the first hours pass 7 days |
 
 ## Phase 2. Dashboard page
 

@@ -1,7 +1,10 @@
 """UniFi adapter mapping, against responses shaped like the real router's
 with names and addresses replaced."""
+import io
 import unittest
+import urllib.error
 
+from netdash import collector, store
 from netdash.adapters.base import RouterError
 from netdash.adapters.unifi import UniFiAdapter
 
@@ -175,6 +178,87 @@ class FailureTest(unittest.TestCase):
                                 "dpi/categories": CATEGORIES})
         with self.assertRaises(RouterError):
             adapter.get_app_usage(0, 3600000)
+
+
+class UnexpectedShapeTest(unittest.TestCase):
+    """An answer that arrives with HTTP 200 but the wrong shape is a
+    failure. It must never pass as an empty or final answer."""
+
+    def test_a_flow_page_without_its_list_is_a_failure(self):
+        pages = [{"data": [OUTGOING], "has_next": True}, {}]
+        adapter = adapter_with({"traffic-flows": lambda body: pages[body["pageNumber"]]})
+        with self.assertRaises(RouterError):
+            list(adapter.get_flows(0, 999))
+
+    def test_a_flow_page_that_does_not_say_if_more_follow_is_a_failure(self):
+        adapter = adapter_with({"traffic-flows": {"data": [OUTGOING]}})
+        with self.assertRaises(RouterError):
+            list(adapter.get_flows(0, 999))
+
+    def test_a_usage_answer_without_its_list_is_a_failure(self):
+        adapter = adapter_with({"/traffic?": {}, "dpi/applications": APPS,
+                                "dpi/categories": CATEGORIES})
+        with self.assertRaises(RouterError):
+            adapter.get_app_usage(0, 3600000)
+
+    def test_a_device_answer_that_is_not_a_list_is_a_failure(self):
+        adapter = adapter_with({"clients/active": {}, "clients/history": HISTORY})
+        with self.assertRaises(RouterError):
+            adapter.get_devices()
+
+    def test_a_broken_second_flow_page_stores_no_flows_at_all(self):
+        pages = [{"data": [OUTGOING], "has_next": True}, {}]
+        adapter = adapter_with({
+            "traffic-flows": lambda body: pages[body["pageNumber"]],
+            "clients/active": ACTIVE, "clients/history": HISTORY,
+            "/traffic?": {"client_usage_by_app": []}})
+        db = store.open_db(":memory:")
+        self.addCleanup(db.close)
+        report = collector.sync(adapter, db, 1000 * 24 * 3600 * 1000)
+        self.assertFalse(report["flows"]["ok"])
+        self.assertEqual(store.counts(db)["flows"], 0)
+        self.assertIsNone(store.last_good(db, "flows"))
+
+
+class KeySafetyTest(unittest.TestCase):
+    """Whatever the other end answers, the key never ends up in an error text."""
+    KEY = "SECRET-KEY-123"
+
+    def adapter_answering(self, outcome):
+        adapter = UniFiAdapter({"host": "https://router.test", "api_key": self.KEY})
+
+        class Opener:
+            def open(self, request, timeout=None):
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+
+        adapter._opener = Opener()
+        return adapter
+
+    def assert_key_never_reported(self, adapter):
+        status, payload, error = adapter._request("GET", "/x")
+        self.assertIsNone(payload)
+        self.assertNotIn(self.KEY, error)
+        with self.assertRaises(RouterError) as caught:
+            adapter.get_devices()
+        self.assertNotIn(self.KEY, str(caught.exception))
+
+    def test_key_echoed_in_an_http_error_body_is_not_reported(self):
+        body = io.BytesIO(b'{"your_headers": {"X-API-KEY": "SECRET-KEY-123"}}')
+        self.assert_key_never_reported(self.adapter_answering(
+            urllib.error.HTTPError("https://router.test/x", 401, "Unauthorized", {}, body)))
+
+    def test_key_echoed_in_a_reply_that_is_not_json_is_not_reported(self):
+        class Reply(io.BytesIO):
+            status = 200
+
+        self.assert_key_never_reported(self.adapter_answering(
+            Reply(b"<html>You sent SECRET-KEY-123</html>")))
+
+    def test_key_inside_a_connection_error_is_not_reported(self):
+        self.assert_key_never_reported(self.adapter_answering(
+            OSError("could not send header X-API-KEY: SECRET-KEY-123")))
 
 
 if __name__ == "__main__":
