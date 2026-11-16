@@ -16,7 +16,7 @@ from typing import Iterable, List, Optional
 
 # Capability flags
 CAP_DEVICES = "devices"            # list of devices on the network
-CAP_FLOWS = "flows"                # per-device destinations (who called where)
+CAP_FLOWS = "flows"                # allowed traffic: who called where
 CAP_APP_USAGE = "app_usage"        # per-device usage by application
 CAP_BLOCKED = "blocked_flows"      # flows the router's firewall blocked
 CAP_BACKFILL = "history_backfill"  # router keeps history we can fetch later
@@ -33,10 +33,15 @@ class Device:
     band: str = ""          # 2.4, 5, 6 (GHz) for wifi devices
     signal_dbm: Optional[int] = None
     online: bool = True
+    first_seen_ms: int = 0          # as the router remembers it, 0 if unknown
+    last_seen_ms: int = 0
 
 
 @dataclass
 class Flow:
+    """The dest_* fields are the remote side in both directions; the
+    local device is always device_mac."""
+    flow_id: str                    # stable id, unique within the router
     ts_ms: int                      # when the connection happened
     device_mac: str
     dest_host: str = ""             # hostname if the router knows it
@@ -49,17 +54,25 @@ class Flow:
     bytes_down: int = 0
     direction: str = "out"          # out, in, local
     action: str = "allowed"         # allowed or blocked
+    policy: str = ""                # rule that blocked it, if any
+    count: int = 1                  # repeats the router folded into this flow
 
 
 @dataclass
 class AppUsage:
     device_mac: str
-    app: str
+    app_key: str                    # opaque and stable, made by the adapter
+    app: str                        # display name
     category: str = ""
     bytes_up: int = 0
     bytes_down: int = 0
+    activity_seconds: int = 0
     start_ms: int = 0
     end_ms: int = 0
+
+
+class RouterError(Exception):
+    """The router did not answer a query. Never reported as empty data."""
 
 
 class RouterAdapter(ABC):

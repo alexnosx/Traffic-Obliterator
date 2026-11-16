@@ -4,7 +4,7 @@ A local dashboard for your home network. It runs on your own computer,
 reads from your router, and keeps its data in a local database. Nothing
 is sent anywhere else.
 
-Status: connection test only. The collector and dashboard page come next.
+Status: connection test and collector. The dashboard page comes next.
 
 ## Setup
 
@@ -21,7 +21,10 @@ history. Both are listed in `.gitignore`. Do not share either one.
     netdash/adapters/base.py    the contract every router adapter implements
     netdash/adapters/unifi.py   Ubiquiti UniFi adapter
     netdash/probe.py            read-only connection test
+    netdash/collector.py        one sync run: python -m netdash.collector
+    netdash/store.py            the local database, data/netdash.db
     netdash/config.py           config loading
+    tests/                      python -m unittest discover -s tests -t .
 
 ## Supporting another router
 

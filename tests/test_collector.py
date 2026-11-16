@@ -1,0 +1,130 @@
+import unittest
+
+from netdash import collector, store
+from netdash.adapters.base import (CAP_APP_USAGE, CAP_BLOCKED, CAP_DEVICES, AppUsage,
+                                   Device, Flow, RouterAdapter, RouterError)
+
+HOUR = 3600 * 1000
+DAY = 24 * HOUR
+NOW = 1000 * DAY + 5 * HOUR + 1234567      # not on an hour boundary
+TOP = NOW // HOUR * HOUR                   # start of the current, unfinished hour
+
+
+class FakeAdapter(RouterAdapter):
+    """A router with one device, one app used every hour, and two blocked flows."""
+    capabilities = frozenset({CAP_DEVICES, CAP_APP_USAGE, CAP_BLOCKED})
+
+    def __init__(self):
+        super().__init__({})
+        self.usage_windows = []
+        self.flow_ranges = []
+        self.break_flows_after = None
+
+    def probe(self):
+        return {}
+
+    def get_devices(self):
+        return [Device(mac="aa:aa", name="TV")]
+
+    def get_app_usage(self, since_ms, until_ms):
+        self.usage_windows.append((since_ms, until_ms))
+        return [AppUsage(device_mac="aa:aa", app_key="app-1", app="Netflix",
+                         bytes_down=100, start_ms=since_ms, end_ms=until_ms)]
+
+    def get_flows(self, since_ms, until_ms):
+        self.flow_ranges.append((since_ms, until_ms))
+        for number in (1, 2):
+            if self.break_flows_after is not None and number > self.break_flows_after:
+                raise RouterError("router stopped answering")
+            yield Flow(flow_id="flow-%d" % number, ts_ms=NOW - number, device_mac="aa:aa",
+                       action="blocked")
+
+
+class CollectorTest(unittest.TestCase):
+    def setUp(self):
+        self.db = store.open_db(":memory:")
+        self.addCleanup(self.db.close)
+        self.adapter = FakeAdapter()
+
+    def test_first_sync_stores_devices_usage_and_flows(self):
+        report = collector.sync(self.adapter, self.db, NOW)
+        self.assertEqual({s: r["ok"] for s, r in report.items()},
+                         {"devices": True, "app_usage": True, "flows": True})
+        self.assertEqual(store.counts(self.db),
+                         {"devices": 1, "apps": 1, "app_usage": 7 * 24, "flows": 2})
+
+    def test_second_sync_right_after_the_first_adds_no_rows(self):
+        collector.sync(self.adapter, self.db, NOW)
+        before = store.counts(self.db)
+        report = collector.sync(self.adapter, self.db, NOW + 1000)
+        self.assertEqual(store.counts(self.db), before)
+        self.assertEqual([r["added"] for r in report.values()], [0, 0, 0])
+
+    def test_first_sync_reads_seven_days_of_closed_hours(self):
+        collector.sync(self.adapter, self.db, NOW)
+        windows = self.adapter.usage_windows
+        self.assertEqual(windows[0], (TOP - 7 * DAY, TOP - 7 * DAY + HOUR))
+        self.assertEqual(windows[-1], (TOP - HOUR, TOP))
+        self.assertEqual(len(windows), 7 * 24)
+
+    def test_first_sync_reads_all_the_flows_the_router_has(self):
+        collector.sync(self.adapter, self.db, NOW)
+        self.assertEqual(self.adapter.flow_ranges, [(0, NOW)])
+
+    def test_sync_soon_after_the_last_rereads_a_full_day(self):
+        collector.sync(self.adapter, self.db, NOW - HOUR)
+        self.adapter.usage_windows.clear()
+        self.adapter.flow_ranges.clear()
+        collector.sync(self.adapter, self.db, NOW)
+        self.assertEqual(self.adapter.usage_windows[0][0], TOP - DAY)
+        self.assertEqual(len(self.adapter.usage_windows), 24)
+        self.assertEqual(self.adapter.flow_ranges, [(NOW - DAY, NOW)])
+
+    def test_sync_after_a_three_day_gap_reads_the_whole_gap(self):
+        last = NOW - 3 * DAY
+        collector.sync(self.adapter, self.db, last)
+        self.adapter.usage_windows.clear()
+        self.adapter.flow_ranges.clear()
+        collector.sync(self.adapter, self.db, NOW)
+        self.assertEqual(self.adapter.flow_ranges, [(last, NOW)])
+        self.assertEqual(self.adapter.usage_windows[0][0], last // HOUR * HOUR)
+
+    def test_usage_never_reaches_back_more_than_seven_days(self):
+        collector.sync(self.adapter, self.db, NOW - 30 * DAY)
+        self.adapter.usage_windows.clear()
+        collector.sync(self.adapter, self.db, NOW)
+        self.assertEqual(self.adapter.usage_windows[0][0], TOP - 7 * DAY)
+
+    def test_the_unfinished_hour_is_not_stored(self):
+        collector.sync(self.adapter, self.db, NOW)
+        latest = self.db.execute("SELECT MAX(window_end_ms) FROM app_usage").fetchone()[0]
+        self.assertEqual(latest, TOP)
+
+    def test_a_source_that_fails_midway_stores_nothing(self):
+        self.adapter.break_flows_after = 1
+        report = collector.sync(self.adapter, self.db, NOW)
+        self.assertFalse(report["flows"]["ok"])
+        self.assertIn("router stopped answering", report["flows"]["error"])
+        self.assertEqual(store.counts(self.db)["flows"], 0)
+
+    def test_a_failed_source_does_not_move_its_last_good_sync(self):
+        collector.sync(self.adapter, self.db, NOW - DAY)
+        self.adapter.break_flows_after = 1
+        collector.sync(self.adapter, self.db, NOW)
+        self.assertEqual(store.last_good(self.db, "flows"), NOW - DAY)
+
+    def test_other_sources_still_sync_when_one_fails(self):
+        self.adapter.break_flows_after = 0
+        report = collector.sync(self.adapter, self.db, NOW)
+        self.assertTrue(report["devices"]["ok"] and report["app_usage"]["ok"])
+        self.assertEqual(store.last_good(self.db, "devices"), NOW)
+        self.assertEqual(store.counts(self.db)["app_usage"], 7 * 24)
+
+    def test_a_source_the_router_cannot_feed_is_skipped(self):
+        self.adapter.capabilities = frozenset({CAP_DEVICES})
+        report = collector.sync(self.adapter, self.db, NOW)
+        self.assertEqual(list(report), ["devices"])
+
+
+if __name__ == "__main__":
+    unittest.main()

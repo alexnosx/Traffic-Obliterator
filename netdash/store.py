@@ -1,0 +1,96 @@
+"""SQLite store. Every table is keyed, so storing a row again replaces
+its values and never adds a second row. stored_ms is when a row was
+first stored and is never changed afterwards."""
+from __future__ import annotations
+
+import sqlite3
+from typing import Iterable, Optional
+
+from .adapters.base import AppUsage, Device, Flow
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS devices (
+    mac TEXT PRIMARY KEY, name TEXT, ip TEXT, vendor TEXT, kind TEXT,
+    link TEXT, band TEXT, signal_dbm INTEGER, online INTEGER,
+    first_seen_ms INTEGER, last_seen_ms INTEGER, stored_ms INTEGER);
+CREATE TABLE IF NOT EXISTS apps (
+    app_key TEXT PRIMARY KEY, name TEXT, category TEXT);
+CREATE TABLE IF NOT EXISTS app_usage (
+    mac TEXT, app_key TEXT, window_start_ms INTEGER, window_end_ms INTEGER,
+    bytes_up INTEGER, bytes_down INTEGER, activity_seconds INTEGER,
+    stored_ms INTEGER,
+    PRIMARY KEY (mac, app_key, window_start_ms, window_end_ms));
+CREATE TABLE IF NOT EXISTS flows (
+    flow_id TEXT PRIMARY KEY, ts_ms INTEGER, device_mac TEXT,
+    remote_host TEXT, remote_ip TEXT, remote_port INTEGER, protocol TEXT,
+    service TEXT, country TEXT, bytes_up INTEGER, bytes_down INTEGER,
+    direction TEXT, action TEXT, policy TEXT, count INTEGER,
+    stored_ms INTEGER);
+CREATE TABLE IF NOT EXISTS sync_state (
+    source TEXT PRIMARY KEY, last_good_ms INTEGER);
+"""
+
+
+def open_db(path) -> sqlite3.Connection:
+    db = sqlite3.connect(str(path))
+    db.executescript(SCHEMA)
+    return db
+
+
+def _upsert(db, table: str, key: Iterable[str], row: dict) -> None:
+    """Insert, or replace every value except the key and stored_ms."""
+    key = tuple(key)
+    replaced = [c for c in row if c not in key and c != "stored_ms"]
+    db.execute(
+        "INSERT INTO %s (%s) VALUES (%s) ON CONFLICT (%s) DO UPDATE SET %s" % (
+            table, ", ".join(row), ", ".join("?" for _ in row), ", ".join(key),
+            ", ".join("%s = excluded.%s" % (c, c) for c in replaced)),
+        list(row.values()))
+
+
+def upsert_devices(db, devices: Iterable[Device], now_ms: int) -> None:
+    for d in devices:
+        _upsert(db, "devices", ["mac"], dict(
+            mac=d.mac, name=d.name, ip=d.ip, vendor=d.vendor, kind=d.kind,
+            link=d.link, band=d.band, signal_dbm=d.signal_dbm,
+            online=int(d.online), first_seen_ms=d.first_seen_ms,
+            last_seen_ms=d.last_seen_ms, stored_ms=now_ms))
+
+
+def upsert_app_usage(db, rows: Iterable[AppUsage], now_ms: int) -> None:
+    for u in rows:
+        _upsert(db, "apps", ["app_key"], dict(
+            app_key=u.app_key, name=u.app, category=u.category))
+        _upsert(db, "app_usage",
+                ["mac", "app_key", "window_start_ms", "window_end_ms"], dict(
+                    mac=u.device_mac, app_key=u.app_key,
+                    window_start_ms=u.start_ms, window_end_ms=u.end_ms,
+                    bytes_up=u.bytes_up, bytes_down=u.bytes_down,
+                    activity_seconds=u.activity_seconds, stored_ms=now_ms))
+
+
+def upsert_flows(db, flows: Iterable[Flow], now_ms: int) -> None:
+    for f in flows:
+        _upsert(db, "flows", ["flow_id"], dict(
+            flow_id=f.flow_id, ts_ms=f.ts_ms, device_mac=f.device_mac,
+            remote_host=f.dest_host, remote_ip=f.dest_ip,
+            remote_port=f.dest_port, protocol=f.protocol, service=f.service,
+            country=f.country, bytes_up=f.bytes_up, bytes_down=f.bytes_down,
+            direction=f.direction, action=f.action, policy=f.policy,
+            count=f.count, stored_ms=now_ms))
+
+
+def last_good(db, source: str) -> Optional[int]:
+    row = db.execute("SELECT last_good_ms FROM sync_state WHERE source = ?",
+                     (source,)).fetchone()
+    return row[0] if row else None
+
+
+def set_last_good(db, source: str, now_ms: int) -> None:
+    _upsert(db, "sync_state", ["source"],
+            dict(source=source, last_good_ms=now_ms))
+
+
+def counts(db) -> dict:
+    return {table: db.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0]
+            for table in ("devices", "apps", "app_usage", "flows")}

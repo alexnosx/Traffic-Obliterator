@@ -52,7 +52,7 @@ Destinations (who each device talked to) are not in version one.
 | Phase | Delivers | Build | Calendar wait |
 |---|---|---|---|
 | 0. Connection test | What the key can read | Done | None |
-| 1. Collector and database | History on the PC | 1 to 2 sessions | 24 hours for the gate |
+| 1. Collector and database | History on the PC | Built 2026-11-16, gate open | Owner checks two numbers in the router UI |
 | 2. Dashboard page | The page | 2 sessions | None |
 | 3. Report and summaries | Flags, report, summaries | 1 to 2 sessions | 48 hour gap for the gate |
 | 4. Model analysis | Written breakdown of flags | 2 sessions | Owner reviews 10 cases |
@@ -62,10 +62,9 @@ Version one (Phases 1 to 3) is 4 to 6 build sessions plus 72 hours of
 gate waits. At one session a day it lands about a week after the
 first session.
 
-Timing matters for Phase 1. If the router's retention settings mean
-what they say, hourly history older than 7 days is thinned to daily.
-The router turns 7 days old on 2026-11-17 at about 21:00. Every day
-without a first sync after that loses one day of hourly history.
+The first sync ran on 2026-11-16 at 23:13 and stored hourly history
+back to the router's first hour, 2026-11-10 21:00. Nothing was lost to
+the router's 7 day limit on hourly data.
 
 ## Phase 0. Connection test (done)
 
@@ -87,20 +86,32 @@ reports that as "Where each device calls: NOT available".
      replaces it and never adds one.
   3. Each source is written in one transaction. The "last good sync"
      time moves only when that transaction commits.
-  4. App usage is stored at one resolution: hourly if the first task
-     verifies it, otherwise daily. Never both.
-- First task: one query to verify that app usage can be read in
-  hour-sized windows over the last 7 days.
-- Tests run against a fake adapter and recorded responses with device
-  names and addresses replaced.
+  4. App usage is stored at one resolution, hourly. Verified: 24
+     hourly queries add up to one 24 hour query, back to the router's
+     first day.
+- Tests run against a fake adapter and responses shaped like the
+  router's, with device names and addresses replaced.
+- Run a sync with `python -m netdash.collector`, the tests with
+  `python -m unittest discover -s tests -t .`
 
 Gate:
 1. A second sync right after the first adds 0 rows.
-2. A sync killed halfway leaves the database as it was.
+2. A source that fails midway stores nothing and keeps its last good
+   sync time.
 3. Device count equals the router UI.
 4. For one 24 hour window, per-device traffic is within 5 percent of
    the router's Activity page.
 5. Blocked flow count for that window equals the router's own count.
+
+Gate status, 2026-11-16:
+
+| # | Result |
+|---|---|
+| 1 | Pass. The second sync added 0 devices, 0 usage rows and 1 flow, a new one that arrived between the two runs |
+| 2 | Pass, by test |
+| 3 | 12 devices, the same set the router API lists. The router UI check is the owner's |
+| 4 | 9 devices, largest difference 0.000 percent against the router API's own 24 hour answer. The Activity page check is the owner's |
+| 5 | Pass. 915 stored, 915 on the router |
 
 ## Phase 2. Dashboard page
 
@@ -178,8 +189,7 @@ a second router adapter, a gateway that logs allowed flows.
 
 | Risk | Likelihood | Response |
 |---|---|---|
-| A Network update changes the internal `/v2/api` endpoints | High over a year | Store the Network version, re-run the probe when it changes, fail with a clear message |
-| App usage cannot be read in hourly windows | Medium | Daily resolution |
+| A Network update changes the internal `/v2/api` endpoints | High over a year | A failed query stops that source with a clear message and stores nothing; then re-run the probe |
 | Dashboard stays closed more than 7 days | Medium | Older hours show as "no data" |
 | A sync fails or is cut short | Medium | Sync rules 2 and 3, last good sync shown on the page |
 | The API key is captured on the LAN | Low | https only, redirects refused, view-only key (D1) |

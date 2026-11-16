@@ -12,9 +12,13 @@ import ssl
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Optional, Tuple
+from typing import Any, Iterable, List, Optional, Tuple
 
-from .base import RouterAdapter
+from .base import (CAP_APP_USAGE, CAP_BACKFILL, CAP_BLOCKED, CAP_DEVICES,
+                   AppUsage, Device, Flow, RouterAdapter, RouterError)
+
+BANDS = {"ng": "2.4", "na": "5", "6e": "6"}
+DIRECTIONS = {"outgoing": "out", "incoming": "in"}
 
 
 def _shape(value: Any, depth: int = 0) -> Any:
@@ -62,11 +66,12 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class UniFiAdapter(RouterAdapter):
     name = "unifi"
     label = "Ubiquiti UniFi (UniFi OS consoles)"
-    # Filled in once the probe confirms what this firmware exposes.
-    capabilities = frozenset()
+    # As measured on a Dream Router 7, which logs blocked flows only.
+    capabilities = frozenset({CAP_DEVICES, CAP_APP_USAGE, CAP_BLOCKED, CAP_BACKFILL})
 
     def __init__(self, config: dict):
         super().__init__(config)
+        self._names = None
         host = str(config.get("host", "")).strip().rstrip("/")
         if not host:
             raise SystemExit('config.json: "host" is empty.')
@@ -111,6 +116,104 @@ class UniFiAdapter(RouterAdapter):
             return status, json.loads(raw), ""
         except ValueError:
             return status, None, "Not JSON: " + raw[:200]
+
+    def _get(self, method: str, path: str, body: Any = None) -> Any:
+        """A query that must succeed. A failure is never returned as empty."""
+        status, payload, error = self._request(method, path, body, timeout=60)
+        if payload is None or status is None or not 200 <= status < 300:
+            raise RouterError("%s %s failed: %s" % (
+                method, path.split("?")[0], error or "HTTP %s" % status))
+        return payload
+
+    def get_devices(self) -> List[Device]:
+        site = self.site
+        remembered = self._get("GET", "/v2/api/site/%s/clients/history?withinHours=8760" % site)
+        active = self._get("GET", "/v2/api/site/%s/clients/active" % site)
+        devices = {}
+        for online, clients in ((False, remembered), (True, active)):
+            for c in clients:
+                devices[c["mac"]] = Device(
+                    mac=c["mac"],
+                    name=c.get("display_name") or c.get("name") or c.get("hostname") or "",
+                    ip=c.get("ip") or c.get("last_ip") or "",
+                    vendor=c.get("oui") or "",
+                    kind=c.get("model_name") or "",
+                    link="wired" if c.get("is_wired") else "wifi",
+                    band=BANDS.get(c.get("radio"), ""),
+                    signal_dbm=c.get("signal"),
+                    online=online,
+                    first_seen_ms=(c.get("first_seen") or 0) * 1000,
+                    last_seen_ms=(c.get("last_seen") or 0) * 1000)
+        return list(devices.values())
+
+    def get_app_usage(self, since_ms: int, until_ms: int) -> List[AppUsage]:
+        payload = self._get(
+            "GET", "/v2/api/site/%s/traffic?start=%d&end=%d&includeUnidentified=true"
+            % (self.site, since_ms, until_ms))
+        apps, categories = self._app_names()
+        rows = []
+        for client in payload.get("client_usage_by_app") or []:
+            mac = client["client"]["mac"]
+            for u in client.get("usage_by_app") or []:
+                key = (u["category"] << 16) + u["application"]
+                rows.append(AppUsage(
+                    device_mac=mac, app_key=str(key),
+                    app=apps.get(key) or "Unknown app %d" % key,
+                    category=categories.get(u["category"], ""),
+                    bytes_up=u.get("bytes_transmitted", 0),
+                    bytes_down=u.get("bytes_received", 0),
+                    activity_seconds=u.get("activity_seconds", 0),
+                    start_ms=since_ms, end_ms=until_ms))
+        return rows
+
+    def _app_names(self) -> Tuple[dict, dict]:
+        """App and category names, read once per run."""
+        if self._names is None:
+            apps = self._dpi_names()
+            if not apps:
+                raise RouterError("The router returned an empty app name list.")
+            categories = self._get("GET", "/integration/v1/dpi/categories?limit=200")
+            self._names = (apps, {c["id"]: c["name"] for c in categories.get("data") or []})
+        return self._names
+
+    def get_flows(self, since_ms: int, until_ms: int) -> Iterable[Flow]:
+        path = "/v2/api/site/%s/traffic-flows" % self.site
+        page = 0
+        while True:
+            payload = self._get("POST", path, {
+                "timestampFrom": since_ms, "timestampTo": until_ms,
+                "pageNumber": page, "pageSize": 200})
+            for row in payload.get("data") or []:
+                yield self._flow(row)
+            if not payload.get("has_next"):
+                break
+            page += 1
+
+    @staticmethod
+    def _flow(row: dict) -> Flow:
+        # The router names the sides source and destination. The record
+        # wants the local device and the remote side.
+        incoming = row.get("direction") == "incoming"
+        source, destination = row.get("source") or {}, row.get("destination") or {}
+        local, remote = (destination, source) if incoming else (source, destination)
+        # bytes_rx is what the router received from the source side.
+        traffic = row.get("traffic_data") or {}
+        from_source, to_source = traffic.get("bytes_rx", 0), traffic.get("bytes_tx", 0)
+        domains = remote.get("domains") or []
+        policies = row.get("policies") or []
+        return Flow(
+            flow_id=row["id"], ts_ms=row["time"], device_mac=local.get("mac", ""),
+            dest_host=domains[0] if domains and isinstance(domains[0], str) else "",
+            dest_ip=remote.get("ip", ""), dest_port=remote.get("port"),
+            protocol=(row.get("protocol") or "").lower(),
+            service=(row.get("service") or "").lower(),
+            country=remote.get("region", ""),
+            bytes_up=to_source if incoming else from_source,
+            bytes_down=from_source if incoming else to_source,
+            direction=DIRECTIONS.get(row.get("direction"), "local"),
+            action=row.get("action", "allowed"),
+            policy=policies[0].get("name", "") if policies else "",
+            count=row.get("count", 1))
 
     def probe(self) -> dict:
         now = int(time.time() * 1000)
@@ -195,7 +298,13 @@ class UniFiAdapter(RouterAdapter):
             "GET", "/integration/v1/dpi/categories?limit=200")
         if run("dpi_applications", "Official API: app names",
                "GET", "/integration/v1/dpi/applications?limit=200") and usage:
-            names = self._dpi_names()
+            try:
+                names = self._dpi_names()
+            except RouterError:
+                names = {}
+        else:
+            names = {}
+        if names:
             pairs = sorted({(a.get("application"), a.get("category"))
                             for a in usage.get("total_usage_by_app") or []})
             plain = [names.get(app) for app, cat in pairs]
@@ -239,7 +348,7 @@ class UniFiAdapter(RouterAdapter):
         """App id -> name, from the official API's application list."""
         names = {}
         while len(names) < 20000:
-            status, payload, _ = self._request(
+            payload = self._get(
                 "GET", "/integration/v1/dpi/applications?limit=200&offset=%d"
                 % len(names))
             rows = payload.get("data") if isinstance(payload, dict) else None

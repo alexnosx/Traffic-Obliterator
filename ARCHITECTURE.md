@@ -30,10 +30,15 @@ version one works.
 | Allowed traffic stream | NetFlow (IPFIX v10) to a UDP collector | Verified in a 10 minute test: 8,602 records, device MAC on outbound records | Push only, no history, no hostnames. Parked |
 | Syslog export | Activity Logging | Not usable | Ubiquiti: traffic logs "in a future release" |
 
-Not yet verified: whether the app usage endpoint answers hour-sized
-windows, and how far back. The router's own retention settings say
-5-minute data is kept 24 hours, hourly data 168 hours, daily data
-2,160 hours.
+Verified: the app usage endpoint answers hour-sized windows back to
+the router's first day, and 24 hourly queries add up to one 24 hour
+query. The router's own retention settings say 5-minute data is kept
+24 hours, hourly data 168 hours, daily data 2,160 hours. What the
+endpoint returns for hours older than 168 hours is not yet observed.
+
+The router's category list labels category 28 "TopSites-Adult", and
+that category holds ChatGPT, Claude and Grok. The label is the
+router's, not a mapping error here.
 
 The `/v2/api` endpoints are internal and undocumented. A Network
 update can change them without notice.
@@ -54,12 +59,12 @@ update can change them without notice.
 
 | Module | Responsibility | Status |
 |---|---|---|
-| `netdash/adapters/base.py` | Normalized records and capability flags | Built, needs the changes below |
-| `netdash/adapters/unifi.py` | Translates UniFi responses to records | Probe built, `get_*` not built |
+| `netdash/adapters/base.py` | Normalized records and capability flags | Built |
+| `netdash/adapters/unifi.py` | Translates UniFi responses to records | Built |
 | `netdash/probe.py` | Read-only connection test | Built |
 | `netdash/netflow_test.py` | Records and decodes a NetFlow sample | Built, test done |
-| `netdash/store.py` | SQLite schema, keyed writes, queries | Planned |
-| `netdash/collector.py` | Sync, per source | Planned |
+| `netdash/store.py` | SQLite schema, keyed writes | Built |
+| `netdash/collector.py` | Sync, per source | Built |
 | `netdash/survey/` | Rules that produce flags, since-last-open report | Planned |
 | `netdash/summaries.py` | Template sentences per device | Planned |
 | `netdash/llm/` | Local model client, case builder, answer checks | Planned |
@@ -76,12 +81,14 @@ The core (store, collector, rules, web) sees only the records in
 | `apps` | app_key | app name, category name | collector |
 | `app_usage` | mac, app_key, window_start, window_end | bytes up, bytes down, active seconds | collector |
 | `flows` | flow_id | time, device mac, remote ip, port, protocol, service, country, bytes, direction, action, policy, count | collector |
-| `sessions` | id | when a report was shown | web server |
-| `flags` | rule, device, subject, day | severity, explanation | rules |
-| `analyses` | flag, prompt version | model name, answer | llm |
-| `sync_state` | source | last good sync, Network version last seen | collector |
+| `sync_state` | source | last good sync | collector |
+| `sessions` | id | when a report was shown | web server, Phase 3 |
+| `flags` | rule, device, subject, day | severity, explanation | rules, Phase 3 |
+| `analyses` | flag, prompt version | model name, answer | llm, Phase 4 |
 
-`flows.flow_id` is the router's own id. Every row in `devices`,
+`flows.flow_id` is the router's own id. Inbound flows from the
+internet name the router itself as the device; it is not in
+`devices`. Every row in `devices`,
 `app_usage` and `flows` also records when it was first stored; the
 report goes by that time.
 
@@ -99,8 +106,8 @@ report goes by that time.
 | Source | Paging | Key |
 |---|---|---|
 | Devices | None | mac |
-| App names, refreshed when the Network version changes | 200 per page | app_key |
-| App usage, in closed windows (hourly if verified, otherwise daily) | None | mac, app_key, window_start, window_end |
+| App names, read on every sync | 200 per page | app_key |
+| App usage, in closed hours, at most 7 days back | None | mac, app_key, window_start, window_end |
 | Blocked flows | 200 per page | flow_id |
 
 A 500-row flow page timed out once at 20 seconds, so pages are 200 and
@@ -113,10 +120,14 @@ How long the dashboard can stay closed without losing data:
 | Blocked flows | About 14 days at the current rate | Oldest flows are gone |
 | App usage, hourly | 7 days (router setting, unverified) | Older hours show as "no data" |
 
-## Changes the adapter contract needs
+## Adapter contract, as changed in Phase 1
+
+A query that fails raises `RouterError`. It is never returned as
+empty data.
 
 | Record | Change | Why |
 |---|---|---|
+| `Device` | Add `first_seen_ms`, `last_seen_ms` | The router remembers devices from before the first sync |
 | `Flow` | Add `flow_id`, `policy`, `count` | Keyed writes, blocked reason, router pre-aggregates repeats |
 | `Flow` | `dest_*` fields mean the remote side in both directions | The router puts the device in `destination` for inbound flows |
 | `AppUsage` | Add `app_key` (opaque, made by the adapter) and `activity_seconds`; `app` and `category` carry names | The core keys on `app_key` and never interprets it |
