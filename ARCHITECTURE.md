@@ -84,7 +84,7 @@ The core (store, collector, rules, web) sees only the records in
 | `flows` | flow_id | time, device mac, remote ip, port, protocol, service, country, bytes, direction, action, policy, count | collector |
 | `sync_state` | source | last good sync | collector |
 | `synced_hours` | hour | which hours of app usage were read | collector |
-| `sessions` | shown time | when the Overview finished showing a report | web server |
+| `seen` | last flag seen | which flags the Overview has shown, and when | web server |
 | `flags` | rule, device, subject, day | severity, title, detail, event time, stored time | rules, after every sync |
 | `analyses` | flag, prompt version | model name, answer | llm, Phase 4 |
 

@@ -34,8 +34,8 @@ CREATE TABLE IF NOT EXISTS flags (
     rule TEXT, mac TEXT, subject TEXT, day TEXT, severity TEXT, title TEXT,
     detail TEXT, event_ms INTEGER, stored_ms INTEGER,
     PRIMARY KEY (rule, mac, subject, day));
-CREATE TABLE IF NOT EXISTS sessions (
-    shown_ms INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS seen (
+    flag_seq INTEGER PRIMARY KEY, shown_ms INTEGER);
 """
 
 
@@ -119,12 +119,24 @@ def upsert_flag(db, flag: dict, now_ms: int) -> None:
     _upsert(db, "flags", ["rule", "mac", "subject", "day"], dict(flag, stored_ms=now_ms))
 
 
-def mark_report_shown(db, until_ms: int) -> None:
-    db.execute("INSERT OR IGNORE INTO sessions (shown_ms) VALUES (?)", (until_ms,))
+# A flag's rowid is its storage order. It only grows (flags are never
+# deleted), whatever the clock says or which process stored the flag,
+# so "seen up to flag N" cannot skip a flag.
+
+def latest_flag(db) -> int:
+    return db.execute("SELECT COALESCE(MAX(rowid), 0) FROM flags").fetchone()[0]
 
 
-def last_report_shown(db) -> Optional[int]:
-    return db.execute("SELECT MAX(shown_ms) FROM sessions").fetchone()[0]
+def mark_seen(db, flag_seq: int, shown_ms: int) -> None:
+    db.execute("INSERT OR IGNORE INTO seen (flag_seq, shown_ms) VALUES (?, ?)",
+               (flag_seq, shown_ms))
+
+
+def last_seen(db) -> tuple:
+    """(last flag seen, when) or (0, None) before the first report."""
+    row = db.execute("SELECT flag_seq, shown_ms FROM seen "
+                     "ORDER BY flag_seq DESC, shown_ms LIMIT 1").fetchone()
+    return tuple(row) if row else (0, None)
 
 
 def counts(db) -> dict:

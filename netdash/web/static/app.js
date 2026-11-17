@@ -179,8 +179,26 @@ function flagList(flags) {
       el("small", null, [f.detail, f.rule !== "upload_spike" && stamp(f.event_ms)].filter(Boolean).join(". "),
          f.device ? [" ", deviceLink(f.mac, "Open device")] : null)))));
 }
-// The report the Overview shows is marked seen only once it is on screen.
-let reportToMarkSeen = null;
+// The report the Overview shows is marked seen only once it is on
+// screen: in a visible tab, painted, and not replaced by another view.
+let renderCount = 0;
+function whenVisible() {
+  if (!document.hidden) return Promise.resolve();
+  return new Promise((resolve) => document.addEventListener("visibilitychange", function wait() {
+    if (!document.hidden) {
+      document.removeEventListener("visibilitychange", wait);
+      resolve();
+    }
+  }));
+}
+async function markSeen(receipt, token) {
+  await whenVisible();
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  if (token !== renderCount) return;
+  // If this fails, the same report simply shows again next time.
+  await api("/api/report/seen", { method: "POST", headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ receipt }) }).catch(() => null);
+}
 
 function sinceCard(r) {
   return card(r.since_ms === null ? "First report" : "Since you last looked, " + stamp(r.since_ms),
@@ -191,8 +209,7 @@ function sinceCard(r) {
 // ---- views ----
 async function overview() {
   const [o, r] = await Promise.all([api("/api/overview"), api("/api/report")]);
-  reportToMarkSeen = r.until_ms;
-  return [
+  return Object.assign([
     el("h2", null, "Overview"),
     el("p", { class: "sub" }, "Traffic covers closed hours, not the hour in progress. Blocked counts run up to now."),
     sinceCard(r),
@@ -210,7 +227,7 @@ async function overview() {
       card("Busiest applications, last 24 hours", legend(false),
            barList(o.top_apps, (a) => [a.app, a.category && el("small", null, a.category)],
                    o.coverage.day, 24))),
-  ];
+  ], { receipt: r.receipt });
 }
 
 async function report() {
@@ -359,19 +376,15 @@ async function render() {
     link.classList.toggle("current", link.dataset.view === (name === "device" ? "devices" : name));
   }
   const main = byId("view");
-  reportToMarkSeen = null;
+  const token = ++renderCount;
   try {
     const parts = await views[name]();
+    if (token !== renderCount) return; // a later view took over while this one loaded
     main.replaceChildren(...parts);
-    if (reportToMarkSeen !== null) {
-      const until = reportToMarkSeen;
-      reportToMarkSeen = null;
-      // If this fails, the same report simply shows again next time.
-      await api("/api/report/seen", { method: "POST", headers: { "Content-Type": "application/json" },
-                                      body: JSON.stringify({ until_ms: until }) }).catch(() => null);
-    }
+    if (parts.receipt !== undefined) markSeen(parts.receipt, token);
     await refreshStatus();
   } catch (error) {
+    if (token !== renderCount) return;
     main.replaceChildren(el("h2", null, "The page could not load"), el("p", { class: "sub" }, String(error.message || error)));
   }
 }

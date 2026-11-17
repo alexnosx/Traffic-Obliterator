@@ -43,11 +43,14 @@ class App:
                           "report": collector.sync(self.adapter, self.db, now_ms)}
         return self.last_sync
 
-    def report_seen(self, until_ms: int) -> dict:
-        """The page finished showing the report built at until_ms."""
+    def report_seen(self, receipt) -> dict:
+        """The page finished showing the report that carried this receipt.
+        Only a receipt the server could have issued is accepted."""
+        if type(receipt) is not int or not 0 <= receipt <= store.latest_flag(self.db):
+            return None
         with self.db:
-            survey.mark_seen(self.db, until_ms)
-        return {"since_ms": store.last_report_shown(self.db)}
+            survey.mark_seen(self.db, receipt, int(time.time() * 1000))
+        return {"seen": store.last_seen(self.db)[0]}
 
     def get(self, path: str, query: dict):
         now_ms = int(time.time() * 1000)
@@ -106,7 +109,12 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(payload)
 
     def do_POST(self):
-        body = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10000))
+        # A length that is not a small whole number is refused before
+        # anything is read, so a bad request cannot hold the server.
+        length = self.headers.get("Content-Length") or "0"
+        if not length.isdigit() or int(length) > 10000:
+            return self._send(400)
+        body = self.rfile.read(int(length))
         names = self._own_names()
         # A page on another site can make the browser send a request
         # here. It cannot fake the Origin, and it cannot send JSON.
@@ -121,12 +129,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(self.app.sync())
         if path == "/api/report/seen":
             try:
-                until_ms = json.loads(body)["until_ms"]
+                result = self.app.report_seen(json.loads(body)["receipt"])
             except (ValueError, KeyError, TypeError):
-                return self._send(400)
-            if not isinstance(until_ms, int) or until_ms > time.time() * 1000:
-                return self._send(400)
-            return self._json(self.app.report_seen(until_ms))
+                result = None
+            return self._send(400) if result is None else self._json(result)
         self._send(404)
 
     def log_message(self, *args):

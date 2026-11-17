@@ -105,6 +105,38 @@ class RulesTest(SeededTest):
                                     for hour in range(TOP - 10 * DAY, TOP, HOUR)], NOW)
         self.assertEqual(survey.run(db, NOW, ROUTINE), 0)
 
+    def test_a_day_with_only_some_hours_read_is_not_a_baseline_day(self):
+        # Ten days with one hour read each: no complete day, no baseline.
+        db = store.open_db(":memory:")
+        self.addCleanup(db.close)
+        store.upsert_devices(db, [Device(mac="aa:01", name="TV")], FIRST_SYNC)
+        hours = [TOP - n * DAY - 3 * HOUR for n in range(1, 11)]
+        store.upsert_app_usage(db, [usage("aa:01", "Netflix", h, up=1 * MB) for h in hours]
+                               + [usage("aa:01", "Netflix", TOP - HOUR, up=120 * MB)], NOW)
+        for hour in hours:
+            store.mark_hour_synced(db, hour)
+        self.assertEqual(survey.run(db, NOW, ROUTINE), 0)
+
+    def test_an_earlier_first_use_found_later_keeps_one_flag_per_app(self):
+        store.upsert_app_usage(self.db, [usage("aa:01", "Zoom", TOP - 2 * DAY, up=1 * MB)], NOW)
+        survey.run(self.db, NOW + 1000, ROUTINE)
+        rows = self.db.execute("SELECT event_ms FROM flags WHERE rule = 'new_app' "
+                               "AND mac = 'aa:01' AND subject = 'key-Zoom'").fetchall()
+        self.assertEqual(rows, [(TOP - 2 * DAY,)])
+
+    def test_an_owner_rule_count_keeps_every_block_of_its_day(self):
+        # Two blocks on the oldest day of the week, one before the
+        # rolling 7 day cutoff and one after it.
+        start = survey._midnight_ms(survey.day_of(NOW - 7 * DAY))
+        store.upsert_flows(self.db, [
+            blocked("old1", "aa:01", start + 60000, "Block smart TV"),
+            blocked("old2", "aa:01", NOW - 7 * DAY + 60000, "Block smart TV")], NOW)
+        survey.run(self.db, NOW, ROUTINE)
+        detail = self.db.execute(
+            "SELECT detail FROM flags WHERE rule = 'owner_block' AND day = ?",
+            (survey.day_of(start).isoformat(),)).fetchone()[0]
+        self.assertTrue(detail.startswith("2 times"), detail)
+
     def test_days_without_data_do_not_count_as_quiet_days(self):
         # Only two known days before today: too few to know what is usual.
         db = store.open_db(":memory:")
@@ -124,23 +156,37 @@ class ReportTest(SeededTest):
         self.assertEqual([f["rule"] for f in report["new"]],
                          ["upload_spike", "owner_block", "new_device", "new_app"])
 
+    def see(self, at_ms):
+        survey.mark_seen(self.db, survey.report(self.db, at_ms)["receipt"], at_ms)
+
     def test_a_seen_report_is_not_shown_again(self):
-        survey.mark_seen(self.db, NOW)
+        self.see(NOW)
         report = survey.report(self.db, NOW + 1000)
         self.assertEqual((report["since_ms"], report["new"]), (NOW, []))
         self.assertEqual(len(report["recent"]), 4)
 
     def test_a_late_flag_about_an_earlier_event_is_still_new(self):
-        survey.mark_seen(self.db, NOW)
+        self.see(NOW)
         store.upsert_devices(self.db, [Device(mac="aa:04", name="Watch")], NOW + 5000)
         survey.run(self.db, NOW + 5000, ROUTINE)
         new = survey.report(self.db, NOW + 6000)["new"]
         self.assertEqual([f["mac"] for f in new], ["aa:04"])
 
+    def test_a_flag_stored_after_the_report_is_new_whatever_its_clock_says(self):
+        # Another process, or a clock set back, stores a flag with an
+        # older time after the page took its report.
+        receipt = survey.report(self.db, NOW)["receipt"]
+        store.upsert_flag(self.db, dict(rule="new_device", mac="aa:05", subject="aa:05",
+                                        day="", severity="medium", title="New device: X",
+                                        detail="", event_ms=NOW - DAY), NOW - DAY)
+        survey.mark_seen(self.db, receipt, NOW)
+        self.assertEqual([f["mac"] for f in survey.report(self.db, NOW)["new"]], ["aa:05"])
+
     def test_seen_never_moves_back(self):
-        survey.mark_seen(self.db, NOW)
-        survey.mark_seen(self.db, NOW - DAY)
-        self.assertEqual(survey.report(self.db, NOW)["since_ms"], NOW)
+        self.see(NOW)
+        survey.mark_seen(self.db, 0, NOW + DAY)
+        report = survey.report(self.db, NOW + DAY)
+        self.assertEqual((report["since_ms"], report["new"]), (NOW, []))
 
     def test_a_flag_names_its_device(self):
         flag = survey.report(self.db, NOW)["new"][0]
@@ -159,7 +205,7 @@ class SummaryTest(SeededTest):
                          "245 MB down, 324 MB up. 3 new flags since you last looked.")
 
     def test_a_device_without_news(self):
-        survey.mark_seen(self.db, NOW)
+        survey.mark_seen(self.db, survey.report(self.db, NOW)["receipt"], NOW)
         texts = {s["mac"]: s["text"] for s in survey.report(self.db, NOW)["summaries"]}
         self.assertEqual(texts["aa:03"],
                          "Laptop used 2 applications, mostly Steam and Chrome. "
@@ -169,6 +215,16 @@ class SummaryTest(SeededTest):
         self.assertEqual(self.texts["aa:02"],
                          "Phone had no traffic in the last 24 hours. "
                          "1 new flag since you last looked.")
+
+    def test_with_no_hour_read_a_summary_says_no_data_not_no_traffic(self):
+        db = store.open_db(":memory:")
+        self.addCleanup(db.close)
+        store.upsert_devices(db, [Device(mac="aa:01", name="TV")], FIRST_SYNC)
+        store.upsert_devices(db, [Device(mac="aa:02", name="Phone")], NOW)
+        survey.run(db, NOW, ROUTINE)
+        texts = [s["text"] for s in survey.report(db, NOW)["summaries"]]
+        self.assertEqual(texts, ["Phone: no data for the last 24 hours. "
+                                 "1 new flag since you last looked."])
 
     def test_summaries_are_ordered_busiest_first(self):
         report = survey.report(self.db, NOW)

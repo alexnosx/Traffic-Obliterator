@@ -205,11 +205,11 @@ change:
 |---|---|
 | When rules run | After every sync, on everything stored. A failed run shows in the sync alert as "Flags" and stores nothing |
 | Days | Local calendar days |
-| New application | Only once the device has 7 days of history, otherwise the first sync would flag every app it ever used. Only first uses in the last 7 days |
-| Upload spike | A day's upload above 3 times the device's usual and at least 100 MB above it. Usual is the median of the 7 days before, counting only days with data, at least 5 of them. Only from the 8th day after a device's first traffic, because the first day is usually partial |
+| New application | Only once the device has 7 days of history, otherwise the first sync would flag every app it ever used. Only first uses in the last 7 days. One flag per device and app |
+| Upload spike | A day's upload above 3 times the device's usual and at least 100 MB above it. Usual is the median of the 7 days before, counting only days with every hour read, at least 5 of them. Only from the 8th day after a device's first traffic, because the first day is usually partial |
 | Owner rule hit | One flag per device, rule and day, with the number of blocks |
 | Severity | Upload spike high; owner rule hit and new device medium; new application low |
-| Since you last looked | Since the Overview last finished showing the report. Viewing the Report tab does not count |
+| Since you last looked | Since the Overview last finished showing the report, in a visible tab. Viewing the Report tab does not count |
 | Summary period | The last 24 closed hours |
 
 Gate: a seeded test database produces the expected flags, and the
@@ -219,8 +219,24 @@ Gate status, 2026-11-17:
 
 | Gate | Result |
 |---|---|
-| Seeded database | Pass, 20 tests in `tests/test_survey.py`, and seen on the page against the same data |
+| Seeded database | Pass, 25 tests in `tests/test_survey.py`, and seen on the page against the same data. Codex's extra seeds (partial baseline days, a first use found later) are now tests and pass |
 | Real gap of 48 hours | Open. Needs the dashboard closed for 48 hours, then opened |
+
+Codex gate review (PHASE_3_GATE_REVIEW.md), all taken in their
+simplest form:
+
+| # | Finding | How |
+|---|---|---|
+| 1 | Marking a report seen by clock time can skip a flag | Seen is marked by storage order (the flag's row number), which only grows. The page sends back the receipt it was given; the server accepts only one it could have issued |
+| 2 | A late or hidden Overview can mark a report seen | A view that finishes after another one started is discarded. Seen is sent only in a visible tab, after the report is painted |
+| 3 | A day with one hour read counts as a baseline day | A baseline day counts only if all of its hours were read (23 or 25 on the days the clocks change) |
+| 4 | A first use found later leaves two flags for one app | One new application flag per device and app, updated in place |
+| 5 | An owner rule count shrinks as the week slides | Counts cover whole local days |
+| 6 | A summary says "no traffic" when nothing was read | It says "no data for the last 24 hours". Devices with neither traffic nor news are still left out, by choice |
+| 7 | Bad seen requests can break the response | The body length and the receipt are checked before anything is read or stored |
+
+Not taken: the new application rule's learning week counts 168 hours,
+one hour off a calendar week on the days the clocks change.
 
 On real data on 2026-11-17 the rules raise nothing: the router is 7
 days old, so the new application and upload rules start on 2026-11-18;

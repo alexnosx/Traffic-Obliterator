@@ -7,6 +7,7 @@ import threading
 import unittest
 
 from netdash import store
+from netdash.adapters.base import Device
 from netdash.web import server
 from tests.test_collector import FakeAdapter
 
@@ -132,27 +133,40 @@ class ServerTest(unittest.TestCase):
     def test_the_report_is_served_with_its_coverage(self):
         response, body = self.request("GET", "/api/report")
         self.assertEqual(response.status, 200)
-        self.assertEqual(sorted(body), ["coverage", "new", "recent", "since_ms",
-                                        "summaries", "until_ms"])
+        self.assertEqual(sorted(body), ["coverage", "new", "receipt", "recent", "since_ms",
+                                        "summaries"])
 
     def test_a_shown_report_is_remembered(self):
+        self.post_sync()
+        self.adapter.get_devices = lambda: [Device(mac="aa:aa", name="TV"),
+                                            Device(mac="aa:bb", name="Watch")]
+        self.post_sync()
         _, report = self.request("GET", "/api/report")
-        response, _ = self.post_seen(json.dumps({"until_ms": report["until_ms"]}))
+        self.assertEqual(len(report["new"]), 1)
+        response, _ = self.post_seen(json.dumps({"receipt": report["receipt"]}))
         self.assertEqual(response.status, 200)
         _, again = self.request("GET", "/api/report")
-        self.assertEqual(again["since_ms"], report["until_ms"])
+        self.assertEqual((again["new"], again["since_ms"] is not None), ([], True))
 
-    def test_a_seen_time_in_the_future_is_refused(self):
-        response, _ = self.post_seen(json.dumps({"until_ms": 10 ** 15}))
+    def test_a_receipt_the_server_never_issued_is_refused(self):
+        _, report = self.request("GET", "/api/report")
+        response, _ = self.post_seen(json.dumps({"receipt": report["receipt"] + 1}))
         self.assertEqual(response.status, 400)
 
-    def test_a_seen_request_without_a_time_is_refused(self):
-        for body in ("{}", "not json", '{"until_ms": "soon"}'):
+    def test_a_seen_request_without_a_valid_receipt_is_refused(self):
+        for body in ("{}", "not json", '{"receipt": "soon"}', '{"receipt": true}',
+                     '{"receipt": -1}', '{"receipt": %d}' % 10 ** 30, '[]'):
             response, _ = self.post_seen(body)
             self.assertEqual(response.status, 400, body)
 
+    def test_a_bad_body_length_is_refused_without_waiting_for_a_body(self):
+        for length in ("-5", "abc", "99999999"):
+            response, _ = self.request("POST", "/api/report/seen", headers={
+                "Content-Type": "application/json", "Content-Length": length}, body="")
+            self.assertEqual(response.status, 400, length)
+
     def test_a_seen_request_from_another_site_is_refused(self):
-        response, _ = self.post_seen(json.dumps({"until_ms": 1}), Origin="http://evil.example")
+        response, _ = self.post_seen(json.dumps({"receipt": 0}), Origin="http://evil.example")
         self.assertEqual(response.status, 403)
         _, report = self.request("GET", "/api/report")
         self.assertIsNone(report["since_ms"])
