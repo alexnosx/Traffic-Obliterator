@@ -127,6 +127,24 @@ class AppUsageTest(unittest.TestCase):
         self.assertEqual(len(categories), 1)
 
 
+class RoutineTest(unittest.TestCase):
+    def test_the_router_built_in_block_rules_are_routine(self):
+        self.assertEqual(UniFiAdapter.routine_policies,
+                         {"Block Invalid Traffic", "Block All Traffic"})
+
+    def test_an_owner_rule_wins_over_a_routine_rule_on_the_same_flow(self):
+        row = dict(OUTGOING, policies=[{"name": "Block Invalid Traffic"},
+                                       {"name": "Block smart TV"}])
+        adapter = adapter_with({"traffic-flows": {"data": [row], "has_next": False}})
+        self.assertEqual(list(adapter.get_flows(0, 999))[0].policy, "Block smart TV")
+
+    def test_a_flow_with_only_routine_rules_keeps_the_first(self):
+        row = dict(OUTGOING, policies=[{"name": "Block Invalid Traffic"},
+                                       {"name": "Block All Traffic"}])
+        adapter = adapter_with({"traffic-flows": {"data": [row], "has_next": False}})
+        self.assertEqual(list(adapter.get_flows(0, 999))[0].policy, "Block Invalid Traffic")
+
+
 class FlowsTest(unittest.TestCase):
     def test_outgoing_flow_has_the_device_as_source(self):
         adapter = adapter_with({"traffic-flows": {"data": [OUTGOING], "has_next": False}})

@@ -73,8 +73,11 @@ class UniFiAdapter(RouterAdapter):
     label = "Ubiquiti UniFi (UniFi OS consoles)"
     # As measured on a Dream Router 7, which logs blocked flows only.
     capabilities = frozenset({CAP_DEVICES, CAP_APP_USAGE, CAP_BLOCKED, CAP_BACKFILL})
-    # Stray packets from connections that had already closed.
-    routine_policies = frozenset({"Block Invalid Traffic"})
+    # The router's own built-in rules (internal type PREDEFINED_FIREWALL_RULE):
+    # stray packets from closed connections, and internet probes aimed at
+    # the router. Rules the owner creates are never routine. Owner's
+    # decision, 2026-11-17.
+    routine_policies = frozenset({"Block Invalid Traffic", "Block All Traffic"})
 
     def __init__(self, config: dict):
         super().__init__(config)
@@ -221,8 +224,7 @@ class UniFiAdapter(RouterAdapter):
                 break
             page += 1
 
-    @staticmethod
-    def _flow(row: dict) -> Flow:
+    def _flow(self, row: dict) -> Flow:
         # The router names the sides source and destination. The record
         # wants the local device and the remote side.
         incoming = row.get("direction") == "incoming"
@@ -232,7 +234,11 @@ class UniFiAdapter(RouterAdapter):
         traffic = row.get("traffic_data") or {}
         from_source, to_source = traffic.get("bytes_rx", 0), traffic.get("bytes_tx", 0)
         domains = remote.get("domains") or []
-        policies = row.get("policies") or []
+        # A flow can carry several rules. One the owner created must not
+        # hide behind a routine one.
+        rules = [p.get("name", "") for p in row.get("policies") or []]
+        policy = next((r for r in rules if r not in self.routine_policies),
+                      rules[0] if rules else "")
         return Flow(
             flow_id=row["id"], ts_ms=row["time"], device_mac=local.get("mac", ""),
             dest_host=domains[0] if domains and isinstance(domains[0], str) else "",
@@ -244,7 +250,7 @@ class UniFiAdapter(RouterAdapter):
             bytes_down=from_source if incoming else to_source,
             direction=DIRECTIONS.get(row.get("direction"), "local"),
             action=row["action"],
-            policy=policies[0].get("name", "") if policies else "",
+            policy=policy,
             count=row.get("count", 1))
 
     def probe(self) -> dict:

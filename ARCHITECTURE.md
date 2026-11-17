@@ -183,9 +183,13 @@ show.
 
 - No destinations in version one. The API has none for allowed
   traffic.
-- 4,184 of the first 4,220 blocked flows were "Block Invalid Traffic",
-  stray packets from closed connections. They are stored and tagged as
-  noise.
+- All blocked flows so far come from the router's two built-in rules:
+  "Block Invalid Traffic" (stray packets from closed connections) and
+  "Block All Traffic" (internet probes aimed at the router). Both are
+  stored and counted as routine, not listed (PLAN.md, D4).
+- A flow can carry several rules (70 of 4,680 in the first week). The
+  stored rule is the first one that is not routine, so a rule the owner
+  creates is never hidden behind a built-in one.
 - A phone that rotates its randomized MAC address appears as a new
   device.
 - The router is 6 days old, so every baseline starts on 2026-11-10.

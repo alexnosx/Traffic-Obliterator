@@ -27,6 +27,7 @@ the data would leak. Everything else waits.
 | D1 | Use a view-only API key | Yes, if it reads the same endpoints. A stolen key could then only read | Owner creates the key, probe is re-run |
 | D2 | Roles | Assumed: Claude builds, Codex reviews at each gate, the owner approves each commit | Owner |
 | D3 | NetFlow in version one | Decided: off. Switched on by hand when a device needs investigating | Owner, 2026-11-16 |
+| D4 | Router's built-in block rules | Decided: routine. Counted, not listed, never flagged. Only rules the owner creates are flagged | Owner, 2026-11-17 |
 
 ## Goal
 
@@ -53,7 +54,7 @@ Destinations (who each device talked to) are not in version one.
 |---|---|---|---|
 | 0. Connection test | What the key can read | Done | None |
 | 1. Collector and database | History on the PC | Built 2026-11-16, gate open | Owner checks two numbers in the router UI |
-| 2. Dashboard page | The page | Built 2026-11-16, gate open | Owner double-clicks the launcher |
+| 2. Dashboard page | The page | Done, gate passed 2026-11-17 | None |
 | 3. Report and summaries | Flags, report, summaries | 1 to 2 sessions | 48 hour gap for the gate |
 | 4. Model analysis | Written breakdown of flags | 2 sessions | Owner reviews 10 cases |
 | Later | NetFlow destinations, hostnames, blocking, second router | Each its own plan | |
@@ -142,7 +143,7 @@ Gate status, 2026-11-16:
 
 | Gate | Result |
 |---|---|
-| Cold start | The command the launcher runs answers after 11.9 seconds, sync included. A second launch finds it in 0.2 seconds and starts nothing. The double-click itself is the owner's check |
+| Cold start | Pass. The owner opened the dashboard by double-click on 2026-11-17. The command the launcher runs answers after 11.9 seconds, sync included; a second launch finds it in 0.2 seconds and starts nothing |
 | Page load | Pass. 25 ms to load, data on screen at 40 ms, with 8,557 usage rows and 4,363 flows stored |
 | Failed sync visible | Pass, by test, and seen on the page against a fake router whose flow source fails. Since the Codex gate review this includes a Sync now request that does not complete |
 
@@ -171,7 +172,7 @@ Codex re-review of `ca718a0`, both taken:
 | New device | devices | Nothing |
 | New application for a device | app usage | Nothing |
 | Upload well above the device's own usual | app usage, bytes up | 7 days of history |
-| Device hit an owner block rule | blocked flows that are not routine noise | Nothing |
+| Device hit an owner block rule | blocked flows that are not routine (D4) | Nothing |
 
 - The report lists what was stored since the last report the page
   finished showing. It goes by when a row was stored, not when the
