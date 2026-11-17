@@ -84,13 +84,14 @@ function legend(showNoData) {
 function timeline(hours) {
   const step = 6, barWidth = 4, left = 58, top = 8, height = 150, bottom = 22;
   const width = hours.length * step;
-  const ceiling = niceCeiling(Math.max(...hours.map(total)));
+  const most = Math.max(...hours.map(total));
+  const ceiling = niceCeiling(most);
   const chart = svg("svg", { class: "timeline", viewBox: "0 0 " + (left + width + 4) + " " + (top + height + bottom),
                              role: "img", "aria-label": "Traffic per hour over the last 7 days" });
   for (const fraction of [0.5, 1]) {
     const y = top + height * (1 - fraction);
     chart.append(svg("line", { class: "grid-line", x1: left, x2: left + width, y1: y, y2: y }),
-                 svg("text", { x: left - 8, y: y + 4, "text-anchor": "end" }, bytes(ceiling * fraction)));
+                 most > 0 && svg("text", { x: left - 8, y: y + 4, "text-anchor": "end" }, bytes(ceiling * fraction)));
   }
   hours.forEach((hour, i) => {
     const x = left + i * step + 1;
@@ -118,9 +119,14 @@ function timeline(hours) {
   return el("div", null, legend(hours.some((h) => !h.known)), chart);
 }
 
+// Hours with data decide what an empty or small total means: none read
+// is "No data", never zero.
+const emptyText = (known) => (known ? "No traffic in this period." : "No data for this period.");
+const partOf = (known, of) => (known && known < of ? "from " + known + " of " + of + " hours with data" : "");
+
 // Rows of name, a download and upload bar, and the amount.
-function barList(rows, nameOf) {
-  if (!rows.length) return el("p", { class: "empty" }, "No traffic in this period.");
+function barList(rows, nameOf, known) {
+  if (!rows.length) return el("p", { class: "empty" }, emptyText(known));
   const most = Math.max(...rows.map(total)) || 1;
   const list = el("div", { class: "bars" });
   // The page's content policy forbids style attributes, so the width is
@@ -140,9 +146,14 @@ function barList(rows, nameOf) {
   return list;
 }
 
-function tile(label, value, note) {
+function tile(label, value, ...notes) {
   return el("div", { class: "card tile" }, el("div", { class: "label" }, label),
-            el("div", { class: "value" }, value), el("div", { class: "note" }, note));
+            el("div", { class: "value" }, value),
+            notes.filter(Boolean).map((note) => el("div", { class: "note" }, note)));
+}
+function trafficTile(label, totals, known, of) {
+  if (!known) return tile(label, "No data", "No hour in this period was read from the router.");
+  return tile(label, bytes(total(totals)), split(totals), partOf(known, of));
 }
 function card(title, ...children) { return el("section", { class: "card" }, title && el("h3", null, title), ...children); }
 function table(headers, rows) {
@@ -157,19 +168,21 @@ async function overview() {
   const o = await api("/api/overview");
   return [
     el("h2", null, "Overview"),
-    el("p", { class: "sub" }, "Totals cover closed hours. The hour in progress is not included."),
+    el("p", { class: "sub" }, "Traffic covers closed hours, not the hour in progress. Blocked counts run up to now."),
     el("div", { class: "grid tiles" },
       tile("Devices online", o.devices.online + " of " + o.devices.known, "known to the router"),
-      tile("Last 24 hours", bytes(total(o.totals.day)), split(o.totals.day)),
-      tile("Last 7 days", bytes(total(o.totals.week)), split(o.totals.week)),
+      trafficTile("Last 24 hours", o.totals.day, o.coverage.day, 24),
+      trafficTile("Last 7 days", o.totals.week, o.coverage.week, 168),
       tile("Blocked, last 24 hours", String(o.blocked.other),
            "plus " + o.blocked.routine + " routine blocks")),
     card("Traffic per hour, last 7 days", timeline(o.timeline)),
     el("div", { class: "grid two" },
       card("Busiest devices, last 24 hours", legend(false),
-           barList(o.top_devices, (d) => [deviceLink(d.mac, d.name), d.kind && el("small", null, d.kind)])),
+           barList(o.top_devices, (d) => [deviceLink(d.mac, d.name), d.kind && el("small", null, d.kind)],
+                   o.coverage.day)),
       card("Busiest applications, last 24 hours", legend(false),
-           barList(o.top_apps, (a) => [a.app, a.category && el("small", null, a.category)]))),
+           barList(o.top_apps, (a) => [a.app, a.category && el("small", null, a.category)],
+                   o.coverage.day))),
   ];
 }
 
@@ -183,10 +196,15 @@ function statusOf(d) {
 }
 
 async function devices() {
-  const rows = await api("/api/devices");
+  const data = await api("/api/devices"), rows = data.devices, known = data.coverage;
+  const amount = (traffic, hours) => (hours ? bytes(total(traffic)) : "No data");
+  const notes = [["Last 24 hours", known.day, 24], ["Last 7 days", known.week, 168]]
+    .filter(([, hours, of]) => hours && hours < of)
+    .map(([label, hours, of]) => label + " totals are " + partOf(hours, of) + ".");
   return [
     el("h2", null, "Devices"),
-    el("p", { class: "sub" }, rows.length + " devices known to the router, busiest of the week first."),
+    el("p", { class: "sub" }, rows.length + " devices known to the router, busiest of the week first. ",
+       notes.join(" ")),
     card(null, table(
       [["Device"], ["Vendor"], ["Link"], ["Status"], ["Last 24 hours", "num"], ["Last 7 days", "num"]],
       rows.map((d) => el("tr", null,
@@ -194,14 +212,16 @@ async function devices() {
         el("td", null, d.vendor || el("span", { class: "muted" }, "unknown")),
         el("td", null, linkOf(d)),
         el("td", null, statusOf(d)),
-        el("td", { class: "num" }, bytes(total(d.day))),
-        el("td", { class: "num" }, bytes(total(d.week))))))),
+        el("td", { class: "num" }, amount(d.day, known.day)),
+        el("td", { class: "num" }, amount(d.week, known.week)))))),
   ];
 }
 
-function flowTable(flows) {
+function flowTable(flows, totalCount) {
   if (!flows.length) return el("p", { class: "empty" }, "Nothing was blocked apart from routine noise.");
-  return table(
+  const cut = totalCount > flows.length
+    && el("p", { class: "sub" }, "Showing the latest " + flows.length + " of " + totalCount + ".");
+  return [cut, table(
     [["When"], ["Device"], ["Direction"], ["Other side"], ["Country"], ["Protocol"], ["Rule"], ["Times", "num"]],
     flows.map((f) => el("tr", null,
       el("td", null, stamp(f.ts_ms)),
@@ -213,7 +233,7 @@ function flowTable(flows) {
       el("td", null, f.country || ""),
       el("td", null, [f.protocol, f.service && f.service !== "other" ? f.service : ""].filter(Boolean).join(", ")),
       el("td", null, f.policy),
-      el("td", { class: "num" }, f.count))));
+      el("td", { class: "num" }, f.count))))];
 }
 
 async function device(mac) {
@@ -237,10 +257,12 @@ async function device(mac) {
       data.apps.map((a) => el("tr", null,
         el("td", null, a.app), el("td", null, a.category),
         el("td", { class: "num" }, bytes(a.down)), el("td", { class: "num" }, bytes(a.up)),
-        el("td", { class: "num" }, duration(a.seconds))))) : el("p", { class: "empty" }, "No traffic in this period.")),
+        el("td", { class: "num" }, duration(a.seconds))))) : el("p", { class: "empty" }, emptyText(data.coverage.week)),
+      data.apps.length && partOf(data.coverage.week, 168)
+        && el("p", { class: "sub" }, "Totals are " + partOf(data.coverage.week, 168) + ".")),
     card("Blocked, last 7 days",
       el("p", { class: "sub" }, data.blocked.routine + " routine blocks are folded away."),
-      flowTable(data.blocked.other)),
+      flowTable(data.blocked.other, data.blocked.other_total)),
   ];
 }
 
@@ -253,12 +275,15 @@ async function blocked() {
       b.policies.map((p) => el("tr", null, el("td", null, p.policy), el("td", { class: "num" }, p.flows),
         el("td", { class: "muted" }, p.routine ? "routine, not listed below" : ""))))
       : el("p", { class: "empty" }, "Nothing was blocked.")),
-    card("Blocked flows that are not routine", flowTable(b.other)),
+    card("Blocked flows that are not routine", flowTable(b.other, b.other_total)),
   ];
 }
 
 // ---- sync state ----
 const SOURCES = { devices: "Devices", app_usage: "App usage", flows: "Blocked traffic" };
+// A Sync now request that did not complete stays on screen until a
+// later one completes.
+let syncRequestError = null;
 
 async function refreshStatus() {
   const s = await api("/api/status");
@@ -267,11 +292,16 @@ async function refreshStatus() {
     ? "Last good sync " + stamp(Math.min(...times)) : "Not synced yet";
   const failed = Object.entries((s.last_sync || {}).report || {}).filter(([, r]) => !r.ok);
   const alert = byId("alert");
-  alert.hidden = !failed.length;
-  alert.replaceChildren(
-    el("strong", null, "The last sync failed for: " + failed.map(([name]) => SOURCES[name] || name).join(", ")),
-    ...failed.map(([name, r]) => el("p", null, (SOURCES[name] || name) + ": " + r.error
-      + ". Showing data up to " + stamp(s.last_good[name]) + ".")));
+  alert.hidden = !failed.length && !syncRequestError;
+  alert.replaceChildren(...[
+    syncRequestError && el("strong", null, "Sync now did not complete"),
+    syncRequestError && el("p", null, syncRequestError + ". The page shows the data from before."),
+    failed.length > 0 && el("strong", null, "The last sync failed for: "
+      + failed.map(([name]) => SOURCES[name] || name).join(", ")),
+    ...failed.map(([name, r]) => el("p", null, (SOURCES[name] || name) + ": " + r.error + ". "
+      + (s.last_good[name] ? "Showing data up to " + stamp(s.last_good[name]) + "."
+                           : "No data from this source yet."))),
+  ].filter(Boolean));
 }
 
 async function render() {
@@ -297,8 +327,9 @@ byId("sync-now").addEventListener("click", async (event) => {
   button.textContent = "Syncing ...";
   try {
     await api("/api/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    syncRequestError = null;
   } catch (error) {
-    byId("sync-state").textContent = "Sync could not start: " + error.message;
+    syncRequestError = String(error.message || error);
   }
   button.disabled = false;
   button.textContent = "Sync now";

@@ -73,7 +73,8 @@ class ServerTest(unittest.TestCase):
         response, body = self.request("GET", "/")
         self.assertEqual(response.status, 200)
         self.assertIn("text/html", response.getheader("Content-Type"))
-        self.assertEqual(response.getheader("Content-Security-Policy"), "default-src 'self'")
+        self.assertEqual(response.getheader("Content-Security-Policy"),
+                         "default-src 'self'; frame-ancestors 'none'")
         self.assertIn(b"app.js", body)
 
     def test_the_script_and_the_style_sheet_are_served(self):
@@ -124,6 +125,10 @@ class ServerTest(unittest.TestCase):
     def test_a_running_dashboard_is_recognised(self):
         self.assertTrue(server.is_running(self.port))
 
+    def test_devices_are_served_with_their_coverage(self):
+        response, body = self.request("GET", "/api/devices")
+        self.assertEqual((response.status, sorted(body)), (200, ["coverage", "devices"]))
+
     def errors_printed_for(self, error):
         printed = io.StringIO()
         with contextlib.redirect_stderr(printed):
@@ -138,6 +143,26 @@ class ServerTest(unittest.TestCase):
 
     def test_a_real_fault_in_a_request_is_still_reported(self):
         self.assertIn("ZeroDivisionError", self.errors_printed_for(ZeroDivisionError("bug")))
+
+
+class StartingDashboardTest(unittest.TestCase):
+    """A second launch while the first is still reading the router."""
+
+    def test_a_dashboard_that_is_still_starting_is_waited_for(self):
+        db = store.open_db(":memory:")
+        self.addCleanup(db.close)
+        httpd = server.make_server(server.App(db, FakeAdapter()), port=0)
+        self.addCleanup(httpd.server_close)
+        port = httpd.server_address[1]
+        # Bound but not answering yet, as during the first sync.
+        starter = threading.Timer(1.5, httpd.serve_forever)
+        starter.start()
+        self.addCleanup(starter.join)
+        self.addCleanup(httpd.shutdown)
+        self.assertTrue(server.wait_until_running(port, seconds=10, probe_timeout=0.5))
+
+    def test_another_program_is_not_waited_for_beyond_the_limit(self):
+        self.assertFalse(server.wait_until_running(1, seconds=1, probe_timeout=0.2))
 
 
 class ForeignPortTest(unittest.TestCase):

@@ -144,7 +144,18 @@ Gate status, 2026-11-16:
 |---|---|
 | Cold start | The command the launcher runs answers after 11.9 seconds, sync included. A second launch finds it in 0.2 seconds and starts nothing. The double-click itself is the owner's check |
 | Page load | Pass. 25 ms to load, data on screen at 40 ms, with 8,557 usage rows and 4,363 flows stored |
-| Failed sync visible | Pass, by test, and seen on the page against a fake router whose flow source fails |
+| Failed sync visible | Pass, by test, and seen on the page against a fake router whose flow source fails. Since the Codex gate review this includes a Sync now request that does not complete |
+
+Codex gate review (PHASE_2_GATE_REVIEW.md), what was taken:
+
+| # | Finding | Taken | How |
+|---|---|---|---|
+| 1 | Hours without data shown as zero | Yes | Each period says how many of its hours have data. None: "No data". Some: the total says "from N of 24 hours with data" |
+| 2 | A second launch during a slow first sync reports "another program" | In part | The second launch waits up to 2 minutes for the first to answer. Not taken: refusing redirects in the check, which needs a hostile program already on this PC |
+| 3 | The page can be shown inside another site; Origin rules loose | In part | `frame-ancestors 'none'` added. Not taken: stricter Origin rules; the one request they guard only runs a read-only sync |
+| 4 | A failed Sync now request vanishes | Yes | It stays in the alert until a later request completes |
+| 5 | Blocked counts include the hour in progress | Wording | The page now says blocked counts run up to now |
+| 6 | Blocked lists cut without saying so | Yes | "Showing the latest N of M" when cut |
 
 ## Phase 3. Report and summaries
 

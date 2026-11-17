@@ -91,20 +91,35 @@ class OverviewTest(QueriesTest):
     def test_blocked_flows_of_the_day_are_split_into_routine_and_other(self):
         self.assertEqual(self.o["blocked"], {"routine": 2, "other": 2})
 
+    def test_coverage_counts_the_hours_that_have_data(self):
+        self.assertEqual(self.o["coverage"], {"day": 3, "week": 4})
+
+    def test_an_empty_database_has_no_hours_with_data(self):
+        db = store.open_db(":memory:")
+        self.addCleanup(db.close)
+        self.assertEqual(queries.overview(db, NOW, NOISE)["coverage"], {"day": 0, "week": 0})
+
 
 class DevicesTest(QueriesTest):
+    def setUp(self):
+        super().setUp()
+        self.result = queries.devices(self.db, NOW)
+        self.rows = self.result["devices"]
+
     def test_every_device_is_listed_busiest_of_the_week_first(self):
-        rows = queries.devices(self.db, NOW)
-        self.assertEqual([d["name"] for d in rows], ["Laptop", "TV", "Old printer"])
+        self.assertEqual([d["name"] for d in self.rows], ["Laptop", "TV", "Old printer"])
 
     def test_a_device_carries_its_day_and_week_traffic(self):
-        tv = queries.devices(self.db, NOW)[1]
+        tv = self.rows[1]
         self.assertEqual((tv["day"], tv["week"], tv["online"], tv["kind"]),
                          ({"down": 800, "up": 50}, {"down": 900, "up": 50}, True, "Smart TV"))
 
     def test_a_device_without_traffic_has_zero_totals(self):
-        printer = queries.devices(self.db, NOW)[2]
+        printer = self.rows[2]
         self.assertEqual((printer["week"], printer["online"]), ({"down": 0, "up": 0}, False))
+
+    def test_the_list_says_how_many_hours_have_data(self):
+        self.assertEqual(self.result["coverage"], {"day": 3, "week": 4})
 
 
 class DeviceTest(QueriesTest):
@@ -131,6 +146,14 @@ class DeviceTest(QueriesTest):
     def test_the_device_record_is_included(self):
         self.assertEqual((self.d["device"]["name"], self.d["device"]["mac"]), ("TV", "aa:01"))
 
+    def test_the_device_page_says_how_many_hours_have_data(self):
+        self.assertEqual(self.d["coverage"], {"day": 3, "week": 4})
+
+    def test_the_device_page_says_how_many_blocked_flows_there_are_in_all(self):
+        laptop = queries.device(self.db, "aa:02", NOW, NOISE)
+        self.assertEqual((len(laptop["blocked"]["other"]), laptop["blocked"]["other_total"]),
+                         (1, 1))
+
 
 class BlockedTest(QueriesTest):
     def setUp(self):
@@ -155,6 +178,12 @@ class BlockedTest(QueriesTest):
 
     def test_a_flow_from_a_device_that_is_not_listed_has_no_device_name(self):
         self.assertIsNone(self.b["other"][0]["device"])
+
+    def test_a_cut_list_says_how_many_flows_there_are_in_all(self):
+        store.upsert_flows(self.db, [flow("many-%d" % i, "aa:02", 60 + i, "Block All Traffic")
+                                     for i in range(205)], NOW)
+        b = queries.blocked(self.db, NOW, NOISE)
+        self.assertEqual((len(b["other"]), b["other_total"]), (200, 207))
 
 
 class StatusTest(QueriesTest):

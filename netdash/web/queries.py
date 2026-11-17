@@ -18,13 +18,25 @@ def _top(now_ms: int) -> int:
     return now_ms // HOUR * HOUR  # start of the hour still in progress
 
 
+def _known_hours(db, start: int, top: int) -> set:
+    """Hours with data: read from the router, or holding rows."""
+    return store.synced_hours(db, start, top) | {row[0] for row in db.execute(
+        "SELECT DISTINCT window_start_ms FROM app_usage "
+        "WHERE window_start_ms >= ? AND window_end_ms <= ?", (start, top))}
+
+
+def _coverage(db, now_ms: int) -> dict:
+    """How many of the last 24 and 168 closed hours have data. A total
+    over hours without data is not a total, and the page says so."""
+    top = _top(now_ms)
+    known = _known_hours(db, top - WEEK, top)
+    return {"day": sum(1 for hour in known if hour >= top - DAY), "week": len(known)}
+
+
 def _timeline(db, now_ms: int, mac: Optional[str] = None) -> list:
     top = _top(now_ms)
     start = top - WEEK
-    # An hour is known if it was read from the router, or has rows.
-    known = store.synced_hours(db, start, top) | {row[0] for row in db.execute(
-        "SELECT DISTINCT window_start_ms FROM app_usage "
-        "WHERE window_start_ms >= ? AND window_end_ms <= ?", (start, top))}
+    known = _known_hours(db, start, top)
     where, args = ("AND mac = ?", [mac]) if mac else ("", [])
     sums = {row[0]: row[1:] for row in db.execute(
         "SELECT window_start_ms, SUM(bytes_down), SUM(bytes_up) FROM app_usage "
@@ -101,6 +113,7 @@ def overview(db, now_ms: int, routine=frozenset()) -> dict:
         % not_routine, [now_ms - DAY] + args).fetchone()[0]
     return {
         "timeline": _timeline(db, now_ms),
+        "coverage": _coverage(db, now_ms),
         "totals": {"day": day_all.get(1, zero), "week": week_all.get(1, zero)},
         "devices": {"known": len(names),
                     "online": sum(1 for d in names.values() if d["online"])},
@@ -110,13 +123,14 @@ def overview(db, now_ms: int, routine=frozenset()) -> dict:
     }
 
 
-def devices(db, now_ms: int) -> list:
+def devices(db, now_ms: int) -> dict:
     zero = {"down": 0, "up": 0}
     day = _traffic(db, now_ms, DAY, "mac")
     week = _traffic(db, now_ms, WEEK, "mac")
     rows = [dict(d, day=day.get(d["mac"], zero), week=week.get(d["mac"], zero))
             for d in _device_rows(db)]
-    return sorted(rows, key=lambda d: (-(d["week"]["down"] + d["week"]["up"]), d["name"]))
+    rows.sort(key=lambda d: (-(d["week"]["down"] + d["week"]["up"]), d["name"]))
+    return {"devices": rows, "coverage": _coverage(db, now_ms)}
 
 
 def device(db, mac: str, now_ms: int, routine=frozenset()) -> Optional[dict]:
@@ -143,7 +157,9 @@ def device(db, mac: str, now_ms: int, routine=frozenset()) -> Optional[dict]:
         "SELECT COUNT(*) FROM flows f WHERE f.device_mac = ? AND f.action = 'blocked' "
         "AND f.ts_ms >= ? AND %s" % not_routine, [mac, since] + args).fetchone()[0]
     return {"device": found[0], "timeline": _timeline(db, now_ms, mac), "apps": apps,
-            "blocked": {"routine": blocked_all - other_count, "other": other}}
+            "coverage": _coverage(db, now_ms),
+            "blocked": {"routine": blocked_all - other_count, "other": other,
+                        "other_total": other_count}}
 
 
 def blocked(db, now_ms: int, routine=frozenset()) -> dict:
@@ -156,4 +172,5 @@ def blocked(db, now_ms: int, routine=frozenset()) -> dict:
     not_routine, args = _not_in(routine)
     other = _flow_rows(db, "f.action = 'blocked' AND f.ts_ms >= ? AND %s" % not_routine,
                        [since] + args, 200)
-    return {"policies": policies, "other": other}
+    return {"policies": policies, "other": other,
+            "other_total": sum(p["flows"] for p in policies if not p["routine"])}

@@ -74,8 +74,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         # The page loads its script and style from this server and from
-        # nowhere else, and runs no inline script.
-        self.send_header("Content-Security-Policy", "default-src 'self'")
+        # nowhere else, runs no inline script, and cannot be shown inside
+        # another site's page.
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -128,14 +130,27 @@ def make_server(app: App, port: int = PORT) -> HTTPServer:
     return _Server(("127.0.0.1", port), type("Handler", (_Handler,), {"app": app}))
 
 
-def is_running(port: int = PORT) -> bool:
+def is_running(port: int = PORT, timeout: float = 15) -> bool:
     """True if a dashboard already answers on the port."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open("http://127.0.0.1:%d/api/status" % port, timeout=15) as reply:
+        with opener.open("http://127.0.0.1:%d/api/status" % port, timeout=timeout) as reply:
             return json.load(reply).get("app") == "netdash"
     except Exception:
         return False
+
+
+def wait_until_running(port: int = PORT, seconds: float = 120,
+                       probe_timeout: float = 15) -> bool:
+    """A dashboard holds its port while its first sync runs, which can
+    take a minute. Wait for it to answer before calling the port taken."""
+    deadline = time.time() + seconds
+    while True:
+        if is_running(port, min(probe_timeout, max(0.1, deadline - time.time()))):
+            return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.5)
 
 
 def main(argv=None) -> int:
@@ -152,6 +167,10 @@ def main(argv=None) -> int:
     try:
         httpd = make_server(app)
     except OSError:
+        print("The dashboard is still starting. Waiting for it ...")
+        if wait_until_running():
+            show()
+            return 0
         print("Port %d is in use by another program. Close it and try again." % PORT)
         return 1
     print("Reading the router ...")
