@@ -36,9 +36,11 @@ query. The router's own retention settings say 5-minute data is kept
 24 hours, hourly data 168 hours, daily data 2,160 hours. What the
 endpoint returns for hours older than 168 hours is not yet observed.
 
-The router's category list labels category 28 "TopSites-Adult", and
-that category holds ChatGPT, Claude and Grok. The label is the
-router's, not a mapping error here.
+The router's category list labels category 28 "TopSites-Adult". Its
+catalog puts only AI services in it (ChatGPT, Claude, DeepSeek,
+Perplexity, Grok, Poe, NotebookLM, Midjourney, Suno), so the UniFi
+adapter renames it "AI assistants". The rename applies only while the
+router still uses that exact name for category 28.
 
 The `/v2/api` endpoints are internal and undocumented. A Network
 update can change them without notice.

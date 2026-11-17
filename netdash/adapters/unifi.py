@@ -18,6 +18,11 @@ from .base import (CAP_APP_USAGE, CAP_BACKFILL, CAP_BLOCKED, CAP_DEVICES,
                    AppUsage, Device, Flow, RouterAdapter, RouterError)
 
 BANDS = {"ng": "2.4", "na": "5", "6e": "6"}
+# Category names the router gets wrong. Checked 2026-11-17 on Network
+# 11.0.99: category 28 holds only AI services (ChatGPT, Claude, DeepSeek,
+# Perplexity, Grok, Poe, NotebookLM, Midjourney, Suno). The fix applies
+# only while the router still uses that exact name.
+CATEGORY_FIXES = {(28, "TopSites-Adult"): "AI assistants"}
 DIRECTIONS = {"outgoing": "out", "incoming": "in"}
 
 
@@ -195,7 +200,8 @@ class UniFiAdapter(RouterAdapter):
                 raise RouterError("The router returned an empty app name list.")
             categories = self._rows(
                 self._get("GET", "/integration/v1/dpi/categories?limit=200"), "data")
-            self._names = (apps, {c["id"]: c["name"] for c in categories})
+            self._names = (apps, {c["id"]: CATEGORY_FIXES.get((c["id"], c["name"]), c["name"])
+                                  for c in categories})
         return self._names
 
     def get_flows(self, since_ms: int, until_ms: int) -> Iterable[Flow]:

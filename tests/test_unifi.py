@@ -112,6 +112,15 @@ class AppUsageTest(unittest.TestCase):
         path = [p for _, p, _ in self.adapter.calls if "/traffic?" in p][0]
         self.assertIn("start=3600000&end=7200000", path)
 
+    def test_the_router_mislabelled_ai_category_is_renamed(self):
+        adapter = adapter_with({
+            "/traffic?": {"client_usage_by_app": [{"client": {"mac": "aa:aa:aa:00:00:01"},
+                "usage_by_app": [{"application": 9, "category": 28, "bytes_received": 1,
+                                  "bytes_transmitted": 1}]}]},
+            "dpi/applications": {"data": [{"id": (28 << 16) + 9, "name": "ChatGPT"}]},
+            "dpi/categories": {"data": [{"id": 28, "name": "TopSites-Adult"}]}})
+        self.assertEqual(adapter.get_app_usage(0, 3600000)[0].category, "AI assistants")
+
     def test_catalog_is_read_once_for_many_windows(self):
         self.adapter.get_app_usage(7200000, 10800000)
         categories = [p for _, p, _ in self.adapter.calls if "dpi/categories" in p]
