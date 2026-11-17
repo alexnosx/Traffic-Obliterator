@@ -202,7 +202,7 @@ def summaries(db, now_ms: int, new: list) -> list:
         apps[mac].append((down + up, app, down, up))
     news = Counter(flag["mac"] for flag in new)
     names = _names(db)
-    anything_read = bool(_known_hours(db, top - DAY, top))
+    hours_read = len(_known_hours(db, top - DAY, top))
     rows = []
     for mac in set(apps) | set(news):
         name = names.get(mac, mac)
@@ -216,8 +216,10 @@ def summaries(db, now_ms: int, new: list) -> list:
                     name, len(used), used[0][1], used[1][1])
             text += " %s down, %s up." % (fmt_bytes(sum(u[2] for u in used)),
                                          fmt_bytes(sum(u[3] for u in used)))
-        elif anything_read:
+        elif hours_read == 24:
             text = "%s had no traffic in the last 24 hours." % name
+        elif hours_read:
+            text = "%s had no traffic. Data covers %d of the last 24 hours." % (name, hours_read)
         else:
             text = "%s: no data for the last 24 hours." % name
         count = news.get(mac, 0)

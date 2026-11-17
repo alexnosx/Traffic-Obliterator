@@ -219,7 +219,7 @@ Gate status, 2026-11-17:
 
 | Gate | Result |
 |---|---|
-| Seeded database | Pass, 25 tests in `tests/test_survey.py`, and seen on the page against the same data. Codex's extra seeds (partial baseline days, a first use found later) are now tests and pass |
+| Seeded database | Pass, 27 tests in `tests/test_survey.py`, and seen on the page against the same data. Codex's extra seeds (partial baseline days, a first use found later) are now tests and pass. Upgrade and backfill seeds from the re-review: not taken, see below |
 | Real gap of 48 hours | Open. Needs the dashboard closed for 48 hours, then opened |
 
 Codex gate review (PHASE_3_GATE_REVIEW.md), all taken in their
@@ -237,6 +237,16 @@ simplest form:
 
 Not taken: the new application rule's learning week counts 168 hours,
 one hour off a calendar week on the days the clocks change.
+
+Codex re-review of `2b39abd` (PHASE_3_RE_REVIEW.md):
+
+| # | Finding | Decision |
+|---|---|---|
+| 1 | A status request that fails replaces the Overview, but its report is still marked seen | Taken. A failed status leaves the view on screen and says "Sync state could not load". Checked on the page with status forced to fail |
+| 2 | Upgrading from the earlier build can replay seen flags and duplicate new application flags | Not taken. There is one install, and its database holds 0 flags, so nothing can replay or duplicate. Its old `sessions` table holds two times and is unused |
+| 3 | Hours filled in later can move a first use into the learning week and leave its flag | Not taken. Only hours re-read within the last 24 can change, so the first use moves by less than a day, and only at the end of the learning week. The flag still names an app the device started using |
+| 4 | A receipt the server did not hand out is accepted; looking again without new flags keeps the old "since" time | First part not taken: only the page sends receipts, and only ones it was given. Second part taken: every look moves the time. It would otherwise stay at the first look while no flags arrive, which is the case today |
+| 5 | A quiet summary with few hours read says "no traffic in the last 24 hours" | Taken. It says "had no traffic. Data covers N of the last 24 hours" |
 
 On real data on 2026-11-17 the rules raise nothing: the router is 7
 days old, so the new application and upload rules start on 2026-11-18;

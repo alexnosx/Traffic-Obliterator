@@ -382,11 +382,12 @@ async function render() {
     if (token !== renderCount) return; // a later view took over while this one loaded
     main.replaceChildren(...parts);
     if (parts.receipt !== undefined) markSeen(parts.receipt, token);
-    await refreshStatus();
   } catch (error) {
     if (token !== renderCount) return;
     main.replaceChildren(el("h2", null, "The page could not load"), el("p", { class: "sub" }, String(error.message || error)));
   }
+  // A status that fails to load leaves the view, and its report, on screen.
+  await refreshStatus().catch(() => { byId("sync-state").textContent = "Sync state could not load"; });
 }
 
 byId("sync-now").addEventListener("click", async (event) => {

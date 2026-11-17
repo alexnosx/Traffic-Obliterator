@@ -188,6 +188,11 @@ class ReportTest(SeededTest):
         report = survey.report(self.db, NOW + DAY)
         self.assertEqual((report["since_ms"], report["new"]), (NOW, []))
 
+    def test_looking_again_with_nothing_new_moves_the_time(self):
+        self.see(NOW)
+        self.see(NOW + DAY)
+        self.assertEqual(survey.report(self.db, NOW + 2 * DAY)["since_ms"], NOW + DAY)
+
     def test_a_flag_names_its_device(self):
         flag = survey.report(self.db, NOW)["new"][0]
         self.assertEqual(flag["device"], "TV")
@@ -224,6 +229,17 @@ class SummaryTest(SeededTest):
         survey.run(db, NOW, ROUTINE)
         texts = [s["text"] for s in survey.report(db, NOW)["summaries"]]
         self.assertEqual(texts, ["Phone: no data for the last 24 hours. "
+                                 "1 new flag since you last looked."])
+
+    def test_with_some_hours_read_a_quiet_summary_says_how_many(self):
+        db = store.open_db(":memory:")
+        self.addCleanup(db.close)
+        store.upsert_devices(db, [Device(mac="aa:01", name="TV")], FIRST_SYNC)
+        store.upsert_devices(db, [Device(mac="aa:02", name="Phone")], NOW)
+        store.mark_hour_synced(db, TOP - HOUR)
+        survey.run(db, NOW, ROUTINE)
+        texts = [s["text"] for s in survey.report(db, NOW)["summaries"]]
+        self.assertEqual(texts, ["Phone had no traffic. Data covers 1 of the last 24 hours. "
                                  "1 new flag since you last looked."])
 
     def test_summaries_are_ordered_busiest_first(self):

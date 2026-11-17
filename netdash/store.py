@@ -128,14 +128,14 @@ def latest_flag(db) -> int:
 
 
 def mark_seen(db, flag_seq: int, shown_ms: int) -> None:
-    db.execute("INSERT OR IGNORE INTO seen (flag_seq, shown_ms) VALUES (?, ?)",
-               (flag_seq, shown_ms))
+    """Showing the same flags again moves the time they were last shown."""
+    _upsert(db, "seen", ["flag_seq"], dict(flag_seq=flag_seq, shown_ms=shown_ms))
 
 
 def last_seen(db) -> tuple:
     """(last flag seen, when) or (0, None) before the first report."""
     row = db.execute("SELECT flag_seq, shown_ms FROM seen "
-                     "ORDER BY flag_seq DESC, shown_ms LIMIT 1").fetchone()
+                     "ORDER BY flag_seq DESC LIMIT 1").fetchone()
     return tuple(row) if row else (0, None)
 
 
