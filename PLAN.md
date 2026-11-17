@@ -110,8 +110,8 @@ Gate status, 2026-11-16:
 |---|---|
 | 1 | Pass. The second sync added 0 devices, 0 usage rows and 1 flow, a new one that arrived between the two runs |
 | 2 | Pass, by test. Since the Codex gate review this includes an answer that arrives with the wrong shape |
-| 3 | 12 devices, the same set the router API lists. The router UI check is the owner's |
-| 4 | 9 devices, largest difference 0.000 percent against the router API's own 24 hour answer. The Activity page check is the owner's |
+| 3 | Pass, 2026-11-17. The router UI lists 9: the same 8 online devices, names matching, plus the one offline device seen in the last 24 hours. The UI hides the other 3 offline devices, last seen 4.7 to 6.6 days ago; the database keeps every device since setup, 12 in all |
+| 4 | Pass, 2026-11-17, against the 1W view of the Activity page. Page 95.6 GB, database plus the hour in progress 92.5 GB: 3.3 percent lower, inside 5. The gap is not explained. Stored hours match the router API's own answer exactly. The 1D view cannot be compared: the router counts a window that starts mid-hour unevenly (12.3 GB from 14:21, 18.1 GB from 14:00) |
 | 5 | Pass. 915 stored, 915 on the router |
 
 Codex gate review (PHASE_1_GATE_REVIEW.md), what was taken:
