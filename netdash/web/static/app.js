@@ -121,12 +121,17 @@ function timeline(hours) {
 
 // Hours with data decide what an empty or small total means: none read
 // is "No data", never zero.
-const emptyText = (known) => (known ? "No traffic in this period." : "No data for this period.");
+const emptyText = (known, of) => (!known ? "No data for this period."
+  : known < of ? "No traffic in the " + known + " of " + of + " hours with data."
+  : "No traffic in this period.");
 const partOf = (known, of) => (known && known < of ? "from " + known + " of " + of + " hours with data" : "");
 
 // Rows of name, a download and upload bar, and the amount.
-function barList(rows, nameOf, known) {
-  if (!rows.length) return el("p", { class: "empty" }, emptyText(known));
+function barList(rows, nameOf, known, of) {
+  if (!rows.length) return el("p", { class: "empty" }, emptyText(known, of));
+  return [barRows(rows, nameOf), partOf(known, of) && el("p", { class: "sub" }, "Ranked " + partOf(known, of) + ".")];
+}
+function barRows(rows, nameOf) {
   const most = Math.max(...rows.map(total)) || 1;
   const list = el("div", { class: "bars" });
   // The page's content policy forbids style attributes, so the width is
@@ -179,10 +184,10 @@ async function overview() {
     el("div", { class: "grid two" },
       card("Busiest devices, last 24 hours", legend(false),
            barList(o.top_devices, (d) => [deviceLink(d.mac, d.name), d.kind && el("small", null, d.kind)],
-                   o.coverage.day)),
+                   o.coverage.day, 24)),
       card("Busiest applications, last 24 hours", legend(false),
            barList(o.top_apps, (a) => [a.app, a.category && el("small", null, a.category)],
-                   o.coverage.day))),
+                   o.coverage.day, 24))),
   ];
 }
 
@@ -257,7 +262,7 @@ async function device(mac) {
       data.apps.map((a) => el("tr", null,
         el("td", null, a.app), el("td", null, a.category),
         el("td", { class: "num" }, bytes(a.down)), el("td", { class: "num" }, bytes(a.up)),
-        el("td", { class: "num" }, duration(a.seconds))))) : el("p", { class: "empty" }, emptyText(data.coverage.week)),
+        el("td", { class: "num" }, duration(a.seconds))))) : el("p", { class: "empty" }, emptyText(data.coverage.week, 168)),
       data.apps.length && partOf(data.coverage.week, 168)
         && el("p", { class: "sub" }, "Totals are " + partOf(data.coverage.week, 168) + ".")),
     card("Blocked, last 7 days",
@@ -284,6 +289,10 @@ const SOURCES = { devices: "Devices", app_usage: "App usage", flows: "Blocked tr
 // A Sync now request that did not complete stays on screen until a
 // later one completes.
 let syncRequestError = null;
+const syncErrorLines = () => (syncRequestError ? [
+  el("strong", null, "Sync now did not complete"),
+  el("p", null, syncRequestError + ". The page shows the data from before."),
+] : []);
 
 async function refreshStatus() {
   const s = await api("/api/status");
@@ -294,8 +303,7 @@ async function refreshStatus() {
   const alert = byId("alert");
   alert.hidden = !failed.length && !syncRequestError;
   alert.replaceChildren(...[
-    syncRequestError && el("strong", null, "Sync now did not complete"),
-    syncRequestError && el("p", null, syncRequestError + ". The page shows the data from before."),
+    ...syncErrorLines(),
     failed.length > 0 && el("strong", null, "The last sync failed for: "
       + failed.map(([name]) => SOURCES[name] || name).join(", ")),
     ...failed.map(([name, r]) => el("p", null, (SOURCES[name] || name) + ": " + r.error + ". "
@@ -330,6 +338,9 @@ byId("sync-now").addEventListener("click", async (event) => {
     syncRequestError = null;
   } catch (error) {
     syncRequestError = String(error.message || error);
+    // Shown now, so it survives a reload that fails too.
+    byId("alert").hidden = false;
+    byId("alert").replaceChildren(...syncErrorLines());
   }
   button.disabled = false;
   button.textContent = "Sync now";

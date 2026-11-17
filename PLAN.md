@@ -157,6 +157,13 @@ Codex gate review (PHASE_2_GATE_REVIEW.md), what was taken:
 | 5 | Blocked counts include the hour in progress | Wording | The page now says blocked counts run up to now |
 | 6 | Blocked lists cut without saying so | Yes | "Showing the latest N of M" when cut |
 
+Codex re-review of `ca718a0`, both taken:
+
+| # | Finding | How |
+|---|---|---|
+| 1 | A failed Sync now error is lost if the reload fails too | The error is shown before the page reloads |
+| 2 | Empty or partial rankings imply a full quiet period | "No traffic in the N of 24 hours with data", and "Ranked from N of 24 hours with data" under a partial ranking |
+
 ## Phase 3. Report and summaries
 
 | Rule | Data | Needs |
