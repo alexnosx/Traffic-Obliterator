@@ -111,7 +111,7 @@ Gate status, 2026-11-16:
 | 1 | Pass. The second sync added 0 devices, 0 usage rows and 1 flow, a new one that arrived between the two runs |
 | 2 | Pass, by test. Since the Codex gate review this includes an answer that arrives with the wrong shape |
 | 3 | Pass, 2026-11-17. The router UI lists 9: the same 8 online devices, names matching, plus the one offline device seen in the last 24 hours. The UI hides the other 3 offline devices, last seen 4.7 to 6.6 days ago; the database keeps every device since setup, 12 in all |
-| 4 | Pass, 2026-11-17, against the 1W view of the Activity page. Page 95.6 GB, database plus the hour in progress 92.5 GB: 3.3 percent lower, inside 5. The gap is not explained. Stored hours match the router API's own answer exactly. The 1D view cannot be compared: the router counts a window that starts mid-hour unevenly (12.3 GB from 14:21, 18.1 GB from 14:00) |
+| 4 | Pass, closed by the owner, 2026-11-17, on the all-device 1W comparison: page 95.6 GB, database plus the hour in progress 92.5 GB, 3.3 percent lower, not explained. The per-device 24 hour check as written cannot be measured: the Activity page's 1D window starts mid-hour and the router counts such a window unevenly (12.3 GB from 14:21, 18.1 GB from 14:00). Stored hours match the router API exactly |
 | 5 | Pass. 915 stored, 915 on the router |
 
 Codex gate review (PHASE_1_GATE_REVIEW.md), what was taken:
@@ -164,6 +164,16 @@ Codex re-review of `ca718a0`, both taken:
 |---|---|---|
 | 1 | A failed Sync now error is lost if the reload fails too | The error is shown before the page reloads |
 | 2 | Empty or partial rankings imply a full quiet period | "No traffic in the N of 24 hours with data", and "Ranked from N of 24 hours with data" under a partial ranking |
+
+Codex review of `ca718a0..9362815` (REVIEW_9362815.md):
+
+| # | Finding | Taken | How |
+|---|---|---|---|
+| 1 | Gate 4 closed with a different measurement | No, owner's decision | The owner overruled the finding and keeps gate 4 closed on the all-device 1W comparison |
+| 2 | Old flows that carried several rules kept only the first | No | Checked 2026-11-17: every flow the router holds since setup carries only its two built-in rules, so no stored row hides an owner rule |
+| 3 | Routine rules are matched by name | No | Simple and enough while the owner does not name a rule of his own after a built-in one. The router does mark its built-in rules (PREDEFINED_FIREWALL_RULE); switching to that needs a database change, to be weighed when the owner creates rules |
+| 4 | Apps not used recently keep an old category name | No | Checked 2026-11-17: no stored app carries "TopSites-Adult" |
+| 5 | The alert claims the page shows old data | Yes | It now says whether the sync ran could not be confirmed |
 
 ## Phase 3. Report and summaries
 

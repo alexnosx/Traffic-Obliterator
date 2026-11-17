@@ -291,7 +291,7 @@ const SOURCES = { devices: "Devices", app_usage: "App usage", flows: "Blocked tr
 let syncRequestError = null;
 const syncErrorLines = () => (syncRequestError ? [
   el("strong", null, "Sync now did not complete"),
-  el("p", null, syncRequestError + ". The page shows the data from before."),
+  el("p", null, syncRequestError + ". Whether the sync ran could not be confirmed."),
 ] : []);
 
 async function refreshStatus() {
