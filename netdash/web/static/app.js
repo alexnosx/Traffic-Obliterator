@@ -168,12 +168,34 @@ function table(headers, rows) {
 }
 const deviceLink = (mac, name) => el("a", { href: "#/device/" + encodeURIComponent(mac) }, name || mac);
 
+// ---- flags ----
+const SEVERITY = { high: "High", medium: "Medium", low: "Low" };
+function flagList(flags) {
+  return el("ul", { class: "flags" }, flags.map((f) => el("li", null,
+    el("span", { class: "sev " + f.severity }, el("i", { class: "dot" }), SEVERITY[f.severity] || f.severity),
+    el("div", null,
+      el("b", null, f.title),
+      // An upload spike is about a whole day, already named in its title.
+      el("small", null, [f.detail, f.rule !== "upload_spike" && stamp(f.event_ms)].filter(Boolean).join(". "),
+         f.device ? [" ", deviceLink(f.mac, "Open device")] : null)))));
+}
+// The report the Overview shows is marked seen only once it is on screen.
+let reportToMarkSeen = null;
+
+function sinceCard(r) {
+  return card(r.since_ms === null ? "First report" : "Since you last looked, " + stamp(r.since_ms),
+    r.new.length ? flagList(r.new) : el("p", { class: "empty" }, "Nothing new."),
+    el("p", { class: "sub" }, el("a", { href: "#/report" }, "All flags and a summary per device")));
+}
+
 // ---- views ----
 async function overview() {
-  const o = await api("/api/overview");
+  const [o, r] = await Promise.all([api("/api/overview"), api("/api/report")]);
+  reportToMarkSeen = r.until_ms;
   return [
     el("h2", null, "Overview"),
     el("p", { class: "sub" }, "Traffic covers closed hours, not the hour in progress. Blocked counts run up to now."),
+    sinceCard(r),
     el("div", { class: "grid tiles" },
       tile("Devices online", o.devices.online + " of " + o.devices.known, "known to the router"),
       trafficTile("Last 24 hours", o.totals.day, o.coverage.day, 24),
@@ -188,6 +210,22 @@ async function overview() {
       card("Busiest applications, last 24 hours", legend(false),
            barList(o.top_apps, (a) => [a.app, a.category && el("small", null, a.category)],
                    o.coverage.day, 24))),
+  ];
+}
+
+async function report() {
+  const r = await api("/api/report");
+  const partial = partOf(r.coverage.day, 24);
+  return [
+    el("h2", null, "Report"),
+    el("p", { class: "sub" }, "New applications and upload spikes are flagged only after a device has 7 full days of history."),
+    card("Flags, last 7 days",
+      r.recent.length ? flagList(r.recent) : el("p", { class: "empty" }, "No flags in the last 7 days.")),
+    card("Devices, last 24 hours",
+      partial && el("p", { class: "sub" }, "Based on " + partial.replace("from ", "") + "."),
+      r.summaries.length
+        ? el("ul", { class: "summaries" }, r.summaries.map((s) => el("li", null, s.text, " ", deviceLink(s.mac, "Details"))))
+        : el("p", { class: "empty" }, emptyText(r.coverage.day, 24))),
   ];
 }
 
@@ -285,7 +323,7 @@ async function blocked() {
 }
 
 // ---- sync state ----
-const SOURCES = { devices: "Devices", app_usage: "App usage", flows: "Blocked traffic" };
+const SOURCES = { devices: "Devices", app_usage: "App usage", flows: "Blocked traffic", flags: "Flags" };
 // A Sync now request that did not complete stays on screen until a
 // later one completes.
 let syncRequestError = null;
@@ -315,14 +353,23 @@ async function refreshStatus() {
 async function render() {
   hideTip();
   const [, view, argument] = location.hash.split("/");
-  const name = view === "devices" || view === "blocked" || view === "device" ? view : "overview";
+  const views = { overview, report, devices, blocked, device: () => device(decodeURIComponent(argument || "")) };
+  const name = view in views ? view : "overview";
   for (const link of document.querySelectorAll("nav a")) {
     link.classList.toggle("current", link.dataset.view === (name === "device" ? "devices" : name));
   }
   const main = byId("view");
+  reportToMarkSeen = null;
   try {
-    const parts = await { overview, devices, blocked, device: () => device(decodeURIComponent(argument || "")) }[name]();
+    const parts = await views[name]();
     main.replaceChildren(...parts);
+    if (reportToMarkSeen !== null) {
+      const until = reportToMarkSeen;
+      reportToMarkSeen = null;
+      // If this fails, the same report simply shows again next time.
+      await api("/api/report/seen", { method: "POST", headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ until_ms: until }) }).catch(() => null);
+    }
     await refreshStatus();
   } catch (error) {
     main.replaceChildren(el("h2", null, "The page could not load"), el("p", { class: "sub" }, String(error.message || error)));

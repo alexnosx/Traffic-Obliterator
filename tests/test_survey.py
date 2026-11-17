@@ -1,0 +1,184 @@
+"""Phase 3 rules, report and summaries against a seeded database."""
+import datetime
+import unittest
+
+from netdash import store, survey
+from netdash.adapters.base import AppUsage, Device, Flow
+
+HOUR = 3600 * 1000
+DAY = 24 * HOUR
+MB = 1000 * 1000
+NOW = 1000 * DAY + 5 * HOUR + 1234567
+TOP = NOW // HOUR * HOUR
+FIRST_SYNC = NOW - 10 * DAY
+ROUTINE = frozenset({"Block Invalid Traffic"})
+
+
+def usage(mac, app, start, up=0, down=0, category="Streaming"):
+    return AppUsage(device_mac=mac, app_key="key-" + app, app=app, category=category,
+                    bytes_up=up, bytes_down=down, start_ms=start, end_ms=start + HOUR)
+
+
+def blocked(flow_id, mac, ts, policy, count=1):
+    return Flow(flow_id=flow_id, ts_ms=ts, device_mac=mac, dest_ip="203.0.113.5",
+                action="blocked", policy=policy, count=count)
+
+
+class SeededTest(unittest.TestCase):
+    """TV: 10 days of history, then a new app and an upload spike today.
+    Laptop: 3 days of history, still learning, also uploads a lot.
+    Phone: joined after the first sync."""
+
+    def setUp(self):
+        self.db = store.open_db(":memory:")
+        self.addCleanup(self.db.close)
+        db = self.db
+        store.upsert_devices(db, [Device(mac="aa:01", name="TV", kind="Smart TV"),
+                                  Device(mac="aa:03", name="Laptop")], FIRST_SYNC)
+        store.upsert_devices(db, [Device(mac="aa:02", name="Phone", vendor="Apple",
+                                         kind="iPhone")], NOW - HOUR)
+        rows = []
+        for hour in range(TOP - 10 * DAY, TOP, HOUR):
+            rows.append(usage("aa:01", "Netflix", hour, up=1 * MB, down=10 * MB))
+            store.mark_hour_synced(db, hour)
+        rows.append(usage("aa:01", "Zoom", TOP - 2 * HOUR, up=300 * MB, down=5 * MB,
+                          category="VoIP"))
+        for hour in range(TOP - 3 * DAY, TOP, HOUR):
+            rows.append(usage("aa:03", "Chrome", hour, up=1 * MB))
+        rows.append(usage("aa:03", "Steam", TOP - HOUR, up=900 * MB))
+        store.upsert_app_usage(db, rows, NOW)
+        store.upsert_flows(db, [
+            # Minutes before NOW, so on the same local day in any timezone.
+            blocked("f1", "aa:01", NOW - 3 * 60000, "Block smart TV", count=2),
+            blocked("f2", "aa:01", NOW - 2 * 60000, "Block smart TV"),
+            blocked("f3", "aa:01", NOW - 1 * 60000, "Block Invalid Traffic"),
+        ], NOW)
+        self.added = survey.run(db, NOW, ROUTINE)
+        self.flags = {(f["rule"], f["mac"], f["subject"]): f for f in survey.report(db, NOW)["recent"]}
+
+
+class RulesTest(SeededTest):
+    def test_exactly_the_expected_flags_are_raised(self):
+        self.assertEqual(sorted(self.flags), [
+            ("new_app", "aa:01", "key-Zoom"),
+            ("new_device", "aa:02", "aa:02"),
+            ("owner_block", "aa:01", "Block smart TV"),
+            ("upload_spike", "aa:01", "upload"),
+        ])
+        self.assertEqual(self.added, 4)
+
+    def test_running_the_rules_again_adds_nothing(self):
+        self.assertEqual(survey.run(self.db, NOW + 1000, ROUTINE), 0)
+
+    def test_a_device_present_at_the_first_sync_is_not_new(self):
+        self.assertNotIn(("new_device", "aa:01", "aa:01"), self.flags)
+
+    def test_a_new_device_names_its_vendor_and_kind(self):
+        flag = self.flags[("new_device", "aa:02", "aa:02")]
+        self.assertEqual((flag["title"], flag["detail"], flag["severity"]),
+                         ("New device: Phone", "Apple, iPhone", "medium"))
+
+    def test_a_device_still_learning_raises_no_app_or_upload_flag(self):
+        self.assertFalse([key for key in self.flags if key[1] == "aa:03"])
+
+    def test_a_new_app_names_the_device_and_the_app(self):
+        flag = self.flags[("new_app", "aa:01", "key-Zoom")]
+        self.assertEqual((flag["title"], flag["severity"], flag["event_ms"]),
+                         ("TV used Zoom for the first time", "low", TOP - 2 * HOUR))
+
+    def test_an_upload_spike_states_the_amount_and_the_usual(self):
+        flag = self.flags[("upload_spike", "aa:01", "upload")]
+        self.assertEqual(flag["severity"], "high")
+        self.assertEqual(flag["day"], survey.day_of(TOP - 2 * HOUR).isoformat())
+        self.assertIn("Usual is 24 MB a day", flag["detail"])
+
+    def test_an_owner_rule_hit_counts_the_blocks_and_ignores_routine_ones(self):
+        flag = self.flags[("owner_block", "aa:01", "Block smart TV")]
+        self.assertEqual(flag["title"], "TV was blocked by your rule Block smart TV")
+        self.assertTrue(flag["detail"].startswith("3 times"))
+
+    def test_upload_on_a_normal_day_raises_nothing(self):
+        db = store.open_db(":memory:")
+        self.addCleanup(db.close)
+        store.upsert_devices(db, [Device(mac="aa:01", name="TV")], FIRST_SYNC)
+        store.upsert_app_usage(db, [usage("aa:01", "Netflix", hour, up=1 * MB)
+                                    for hour in range(TOP - 10 * DAY, TOP, HOUR)], NOW)
+        self.assertEqual(survey.run(db, NOW, ROUTINE), 0)
+
+    def test_days_without_data_do_not_count_as_quiet_days(self):
+        # Only two known days before today: too few to know what is usual.
+        db = store.open_db(":memory:")
+        self.addCleanup(db.close)
+        store.upsert_devices(db, [Device(mac="aa:01", name="TV")], FIRST_SYNC)
+        start = TOP - 10 * DAY
+        store.upsert_app_usage(db, [usage("aa:01", "Netflix", start, up=1 * MB),
+                                    usage("aa:01", "Netflix", TOP - 2 * DAY, up=1 * MB),
+                                    usage("aa:01", "Netflix", TOP - HOUR, up=500 * MB)], NOW)
+        self.assertEqual(survey.run(db, NOW, ROUTINE), 0)
+
+
+class ReportTest(SeededTest):
+    def test_the_first_report_shows_every_flag_most_severe_first(self):
+        report = survey.report(self.db, NOW)
+        self.assertIsNone(report["since_ms"])
+        self.assertEqual([f["rule"] for f in report["new"]],
+                         ["upload_spike", "owner_block", "new_device", "new_app"])
+
+    def test_a_seen_report_is_not_shown_again(self):
+        survey.mark_seen(self.db, NOW)
+        report = survey.report(self.db, NOW + 1000)
+        self.assertEqual((report["since_ms"], report["new"]), (NOW, []))
+        self.assertEqual(len(report["recent"]), 4)
+
+    def test_a_late_flag_about_an_earlier_event_is_still_new(self):
+        survey.mark_seen(self.db, NOW)
+        store.upsert_devices(self.db, [Device(mac="aa:04", name="Watch")], NOW + 5000)
+        survey.run(self.db, NOW + 5000, ROUTINE)
+        new = survey.report(self.db, NOW + 6000)["new"]
+        self.assertEqual([f["mac"] for f in new], ["aa:04"])
+
+    def test_seen_never_moves_back(self):
+        survey.mark_seen(self.db, NOW)
+        survey.mark_seen(self.db, NOW - DAY)
+        self.assertEqual(survey.report(self.db, NOW)["since_ms"], NOW)
+
+    def test_a_flag_names_its_device(self):
+        flag = survey.report(self.db, NOW)["new"][0]
+        self.assertEqual(flag["device"], "TV")
+
+
+class SummaryTest(SeededTest):
+    def setUp(self):
+        super().setUp()
+        report = survey.report(self.db, NOW)
+        self.texts = {s["mac"]: s["text"] for s in report["summaries"]}
+
+    def test_a_busy_device_names_its_main_apps_traffic_and_news(self):
+        self.assertEqual(self.texts["aa:01"],
+                         "TV used 2 applications, mostly Zoom and Netflix. "
+                         "245 MB down, 324 MB up. 3 new flags since you last looked.")
+
+    def test_a_device_without_news(self):
+        survey.mark_seen(self.db, NOW)
+        texts = {s["mac"]: s["text"] for s in survey.report(self.db, NOW)["summaries"]}
+        self.assertEqual(texts["aa:03"],
+                         "Laptop used 2 applications, mostly Steam and Chrome. "
+                         "0 down, 924 MB up. Nothing new.")
+
+    def test_a_new_device_without_traffic_is_still_mentioned(self):
+        self.assertEqual(self.texts["aa:02"],
+                         "Phone had no traffic in the last 24 hours. "
+                         "1 new flag since you last looked.")
+
+    def test_summaries_are_ordered_busiest_first(self):
+        report = survey.report(self.db, NOW)
+        self.assertEqual([s["mac"] for s in report["summaries"]], ["aa:03", "aa:01", "aa:02"])
+
+
+class DayTest(unittest.TestCase):
+    def test_a_day_is_the_local_calendar_day(self):
+        self.assertEqual(survey.day_of(NOW), datetime.date.fromtimestamp(NOW / 1000))
+
+
+if __name__ == "__main__":
+    unittest.main()

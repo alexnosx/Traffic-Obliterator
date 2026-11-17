@@ -4,7 +4,7 @@ A local dashboard for your home network. It runs on your own computer,
 reads from your router, and keeps its data in a local database. Nothing
 is sent anywhere else.
 
-Status: connection test, collector and dashboard page.
+Status: connection test, collector, dashboard page, flags and report.
 
 ## Setup
 
@@ -25,6 +25,7 @@ history. Both are listed in `.gitignore`. Do not share either one.
     netdash/probe.py            read-only connection test
     netdash/collector.py        one sync run: python -m netdash.collector
     netdash/store.py            the local database, data/netdash.db
+    netdash/survey.py           rules that raise flags, the report, summaries
     netdash/web/server.py       the local page, http://127.0.0.1:8377/
     netdash/web/queries.py      what the page shows, read from the database
     netdash/web/static/         the page itself

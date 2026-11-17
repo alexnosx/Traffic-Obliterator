@@ -67,8 +67,7 @@ update can change them without notice.
 | `netdash/netflow_test.py` | Records and decodes a NetFlow sample | Built, test done |
 | `netdash/store.py` | SQLite schema, keyed writes | Built |
 | `netdash/collector.py` | Sync, per source | Built |
-| `netdash/survey/` | Rules that produce flags, since-last-open report | Planned |
-| `netdash/summaries.py` | Template sentences per device | Planned |
+| `netdash/survey.py` | Rules that raise flags, the since-last-look report, a summary per device | Built |
 | `netdash/llm/` | Local model client, case builder, answer checks | Planned |
 | `netdash/web/` | Local server, JSON endpoints, the page | Built |
 
@@ -85,8 +84,8 @@ The core (store, collector, rules, web) sees only the records in
 | `flows` | flow_id | time, device mac, remote ip, port, protocol, service, country, bytes, direction, action, policy, count | collector |
 | `sync_state` | source | last good sync | collector |
 | `synced_hours` | hour | which hours of app usage were read | collector |
-| `sessions` | id | when a report was shown | web server, Phase 3 |
-| `flags` | rule, device, subject, day | severity, explanation | rules, Phase 3 |
+| `sessions` | shown time | when the Overview finished showing a report | web server |
+| `flags` | rule, device, subject, day | severity, title, detail, event time, stored time | rules, after every sync |
 | `analyses` | flag, prompt version | model name, answer | llm, Phase 4 |
 
 `flows.flow_id` is the router's own id. Inbound flows from the

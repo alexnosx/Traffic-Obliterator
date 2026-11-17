@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS sync_state (
     source TEXT PRIMARY KEY, last_good_ms INTEGER);
 CREATE TABLE IF NOT EXISTS synced_hours (
     hour_ms INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS flags (
+    rule TEXT, mac TEXT, subject TEXT, day TEXT, severity TEXT, title TEXT,
+    detail TEXT, event_ms INTEGER, stored_ms INTEGER,
+    PRIMARY KEY (rule, mac, subject, day));
+CREATE TABLE IF NOT EXISTS sessions (
+    shown_ms INTEGER PRIMARY KEY);
 """
 
 
@@ -105,6 +111,20 @@ def synced_hours(db, since_ms: int, until_ms: int) -> set:
     return {row[0] for row in db.execute(
         "SELECT hour_ms FROM synced_hours WHERE hour_ms >= ? AND hour_ms < ?",
         (since_ms, until_ms))}
+
+
+def upsert_flag(db, flag: dict, now_ms: int) -> None:
+    """A flag is unique per rule, device, subject and day. Raising it
+    again updates its text and keeps when it was first stored."""
+    _upsert(db, "flags", ["rule", "mac", "subject", "day"], dict(flag, stored_ms=now_ms))
+
+
+def mark_report_shown(db, until_ms: int) -> None:
+    db.execute("INSERT OR IGNORE INTO sessions (shown_ms) VALUES (?)", (until_ms,))
+
+
+def last_report_shown(db) -> Optional[int]:
+    return db.execute("SELECT MAX(shown_ms) FROM sessions").fetchone()[0]
 
 
 def counts(db) -> dict:

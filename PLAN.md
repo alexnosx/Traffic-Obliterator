@@ -55,7 +55,7 @@ Destinations (who each device talked to) are not in version one.
 | 0. Connection test | What the key can read | Done | None |
 | 1. Collector and database | History on the PC | Built 2026-11-16, gate open | Owner checks two numbers in the router UI |
 | 2. Dashboard page | The page | Done, gate passed 2026-11-17 | None |
-| 3. Report and summaries | Flags, report, summaries | 1 to 2 sessions | 48 hour gap for the gate |
+| 3. Report and summaries | Flags, report, summaries | Built 2026-11-17, gate open | A real gap of 48 hours |
 | 4. Model analysis | Written breakdown of flags | 2 sessions | Owner reviews 10 cases |
 | Later | NetFlow destinations, hostnames, blocking, second router | Each its own plan | |
 
@@ -198,8 +198,34 @@ Codex review of `ca718a0..9362815` (REVIEW_9362815.md):
 Deferred: volume anomaly, activity outside usual hours, and every
 rule that needs destinations.
 
+As built (`netdash/survey.py`), choices made while building, open to
+change:
+
+| Choice | Value |
+|---|---|
+| When rules run | After every sync, on everything stored. A failed run shows in the sync alert as "Flags" and stores nothing |
+| Days | Local calendar days |
+| New application | Only once the device has 7 days of history, otherwise the first sync would flag every app it ever used. Only first uses in the last 7 days |
+| Upload spike | A day's upload above 3 times the device's usual and at least 100 MB above it. Usual is the median of the 7 days before, counting only days with data, at least 5 of them. Only from the 8th day after a device's first traffic, because the first day is usually partial |
+| Owner rule hit | One flag per device, rule and day, with the number of blocks |
+| Severity | Upload spike high; owner rule hit and new device medium; new application low |
+| Since you last looked | Since the Overview last finished showing the report. Viewing the Report tab does not count |
+| Summary period | The last 24 closed hours |
+
 Gate: a seeded test database produces the expected flags, and the
 report is correct after a real gap of at least 48 hours.
+
+Gate status, 2026-11-17:
+
+| Gate | Result |
+|---|---|
+| Seeded database | Pass, 20 tests in `tests/test_survey.py`, and seen on the page against the same data |
+| Real gap of 48 hours | Open. Needs the dashboard closed for 48 hours, then opened |
+
+On real data on 2026-11-17 the rules raise nothing: the router is 7
+days old, so the new application and upload rules start on 2026-11-18;
+the owner has no block rules; no device has joined since the first
+sync.
 
 ## Phase 4. Model analysis of flagged cases
 

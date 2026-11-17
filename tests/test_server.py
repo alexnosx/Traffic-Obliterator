@@ -125,6 +125,38 @@ class ServerTest(unittest.TestCase):
     def test_a_running_dashboard_is_recognised(self):
         self.assertTrue(server.is_running(self.port))
 
+    def post_seen(self, body, **headers):
+        headers.setdefault("Content-Type", "application/json")
+        return self.request("POST", "/api/report/seen", headers=headers, body=body)
+
+    def test_the_report_is_served_with_its_coverage(self):
+        response, body = self.request("GET", "/api/report")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(sorted(body), ["coverage", "new", "recent", "since_ms",
+                                        "summaries", "until_ms"])
+
+    def test_a_shown_report_is_remembered(self):
+        _, report = self.request("GET", "/api/report")
+        response, _ = self.post_seen(json.dumps({"until_ms": report["until_ms"]}))
+        self.assertEqual(response.status, 200)
+        _, again = self.request("GET", "/api/report")
+        self.assertEqual(again["since_ms"], report["until_ms"])
+
+    def test_a_seen_time_in_the_future_is_refused(self):
+        response, _ = self.post_seen(json.dumps({"until_ms": 10 ** 15}))
+        self.assertEqual(response.status, 400)
+
+    def test_a_seen_request_without_a_time_is_refused(self):
+        for body in ("{}", "not json", '{"until_ms": "soon"}'):
+            response, _ = self.post_seen(body)
+            self.assertEqual(response.status, 400, body)
+
+    def test_a_seen_request_from_another_site_is_refused(self):
+        response, _ = self.post_seen(json.dumps({"until_ms": 1}), Origin="http://evil.example")
+        self.assertEqual(response.status, 403)
+        _, report = self.request("GET", "/api/report")
+        self.assertIsNone(report["since_ms"])
+
     def test_devices_are_served_with_their_coverage(self):
         response, body = self.request("GET", "/api/devices")
         self.assertEqual((response.status, sorted(body)), (200, ["coverage", "devices"]))

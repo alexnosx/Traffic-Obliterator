@@ -25,7 +25,7 @@ def _known_hours(db, start: int, top: int) -> set:
         "WHERE window_start_ms >= ? AND window_end_ms <= ?", (start, top))}
 
 
-def _coverage(db, now_ms: int) -> dict:
+def coverage(db, now_ms: int) -> dict:
     """How many of the last 24 and 168 closed hours have data. A total
     over hours without data is not a total, and the page says so."""
     top = _top(now_ms)
@@ -113,7 +113,7 @@ def overview(db, now_ms: int, routine=frozenset()) -> dict:
         % not_routine, [now_ms - DAY] + args).fetchone()[0]
     return {
         "timeline": _timeline(db, now_ms),
-        "coverage": _coverage(db, now_ms),
+        "coverage": coverage(db, now_ms),
         "totals": {"day": day_all.get(1, zero), "week": week_all.get(1, zero)},
         "devices": {"known": len(names),
                     "online": sum(1 for d in names.values() if d["online"])},
@@ -130,7 +130,7 @@ def devices(db, now_ms: int) -> dict:
     rows = [dict(d, day=day.get(d["mac"], zero), week=week.get(d["mac"], zero))
             for d in _device_rows(db)]
     rows.sort(key=lambda d: (-(d["week"]["down"] + d["week"]["up"]), d["name"]))
-    return {"devices": rows, "coverage": _coverage(db, now_ms)}
+    return {"devices": rows, "coverage": coverage(db, now_ms)}
 
 
 def device(db, mac: str, now_ms: int, routine=frozenset()) -> Optional[dict]:
@@ -157,7 +157,7 @@ def device(db, mac: str, now_ms: int, routine=frozenset()) -> Optional[dict]:
         "SELECT COUNT(*) FROM flows f WHERE f.device_mac = ? AND f.action = 'blocked' "
         "AND f.ts_ms >= ? AND %s" % not_routine, [mac, since] + args).fetchone()[0]
     return {"device": found[0], "timeline": _timeline(db, now_ms, mac), "apps": apps,
-            "coverage": _coverage(db, now_ms),
+            "coverage": coverage(db, now_ms),
             "blocked": {"routine": blocked_all - other_count, "other": other,
                         "other_total": other_count}}
 

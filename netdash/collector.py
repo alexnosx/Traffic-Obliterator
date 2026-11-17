@@ -14,7 +14,7 @@ import sys
 import time
 from typing import Optional
 
-from . import store
+from . import store, survey
 from .adapters import load_adapter
 from .adapters.base import CAP_APP_USAGE, CAP_BLOCKED, CAP_DEVICES, CAP_FLOWS
 from .config import DATA_DIR, load_config
@@ -68,6 +68,15 @@ def sync(adapter, db, now_ms: Optional[int] = None) -> dict:
         else:
             report[source] = {"ok": True,
                               "added": sum(store.counts(db).values()) - before}
+    # The rules run on whatever is stored, after every sync.
+    try:
+        with db:
+            added = survey.run(db, now_ms, adapter.routine_policies)
+    except Exception as exc:
+        report["flags"] = {"ok": False, "added": 0,
+                           "error": "%s: %s" % (type(exc).__name__, exc)}
+    else:
+        report["flags"] = {"ok": True, "added": added}
     return report
 
 

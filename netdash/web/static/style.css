@@ -13,6 +13,7 @@
   --nodata: #e1e0d9;
   --good: #0ca30c;
   --critical: #d03b3b;
+  --serious: #ec835a;
   --alert-bg: #fbeceb;
 }
 @media (prefers-color-scheme: dark) {
@@ -141,6 +142,18 @@ td small { display: block; color: var(--muted); }
 td.wrap { overflow-wrap: anywhere; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
 .dot.on { background: var(--good); }
+
+/* flags: severity is always written out, the color only repeats it */
+ul.flags, ul.summaries { list-style: none; margin: 0; padding: 0; }
+ul.flags li { display: grid; grid-template-columns: 88px 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--grid); }
+ul.flags li:last-child, ul.summaries li:last-child { border-bottom: 0; }
+ul.flags b { font-weight: 600; overflow-wrap: anywhere; }
+ul.flags small { display: block; color: var(--ink-2); margin-top: 2px; }
+.sev { font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+.sev.high .dot { background: var(--critical); }
+.sev.medium .dot { background: var(--serious); }
+.sev.low .dot { background: var(--muted); }
+ul.summaries li { padding: 8px 0; border-bottom: 1px solid var(--grid); }
 .facts { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 0 0 20px; color: var(--ink-2); }
 .facts b { color: var(--ink); font-weight: 500; }
 

@@ -56,7 +56,7 @@ class CollectorTest(unittest.TestCase):
     def test_first_sync_stores_devices_usage_and_flows(self):
         report = collector.sync(self.adapter, self.db, NOW)
         self.assertEqual({s: r["ok"] for s, r in report.items()},
-                         {"devices": True, "app_usage": True, "flows": True})
+                         {"devices": True, "app_usage": True, "flows": True, "flags": True})
         self.assertEqual(store.counts(self.db),
                          {"devices": 1, "apps": 1, "app_usage": 7 * 24, "flows": 2})
 
@@ -65,7 +65,7 @@ class CollectorTest(unittest.TestCase):
         before = store.counts(self.db)
         report = collector.sync(self.adapter, self.db, NOW + 1000)
         self.assertEqual(store.counts(self.db), before)
-        self.assertEqual([r["added"] for r in report.values()], [0, 0, 0])
+        self.assertEqual([r["added"] for r in report.values()], [0, 0, 0, 0])
 
     def test_first_sync_reads_seven_days_of_closed_hours(self):
         collector.sync(self.adapter, self.db, NOW)
@@ -144,7 +144,30 @@ class CollectorTest(unittest.TestCase):
     def test_a_source_the_router_cannot_feed_is_skipped(self):
         self.adapter.capabilities = frozenset({CAP_DEVICES})
         report = collector.sync(self.adapter, self.db, NOW)
-        self.assertEqual(list(report), ["devices"])
+        self.assertEqual(list(report), ["devices", "flags"])
+
+    def test_the_rules_run_after_the_sources_and_report_new_flags(self):
+        collector.sync(self.adapter, self.db, NOW)
+        self.adapter.get_devices = lambda: [Device(mac="aa:aa", name="TV"),
+                                            Device(mac="aa:bb", name="Watch")]
+        report = collector.sync(self.adapter, self.db, NOW + 1000)
+        self.assertEqual(report["flags"], {"ok": True, "added": 1})
+
+    def test_a_failing_rule_run_is_reported_and_stores_no_flags(self):
+        original = collector.survey.run
+
+        def broken(*args):
+            store.upsert_flag(self.db, dict(rule="x", mac="m", subject="s", day="d",
+                                            severity="low", title="", detail="",
+                                            event_ms=0), NOW)
+            raise ValueError("rule failed")
+
+        collector.survey.run = broken
+        self.addCleanup(setattr, collector.survey, "run", original)
+        report = collector.sync(self.adapter, self.db, NOW)
+        self.assertFalse(report["flags"]["ok"])
+        self.assertIn("rule failed", report["flags"]["error"])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM flags").fetchone()[0], 0)
 
 
 if __name__ == "__main__":

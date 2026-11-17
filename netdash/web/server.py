@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .. import collector, store
+from .. import collector, store, survey
 from ..adapters import load_adapter
 from ..config import DATA_DIR, load_config
 from . import queries
@@ -43,6 +43,12 @@ class App:
                           "report": collector.sync(self.adapter, self.db, now_ms)}
         return self.last_sync
 
+    def report_seen(self, until_ms: int) -> dict:
+        """The page finished showing the report built at until_ms."""
+        with self.db:
+            survey.mark_seen(self.db, until_ms)
+        return {"since_ms": store.last_report_shown(self.db)}
+
     def get(self, path: str, query: dict):
         now_ms = int(time.time() * 1000)
         routine = self.adapter.routine_policies
@@ -57,6 +63,9 @@ class App:
             return queries.device(self.db, query.get("mac", [""])[0], now_ms, routine)
         if path == "/api/blocked":
             return queries.blocked(self.db, now_ms, routine)
+        if path == "/api/report":
+            return dict(survey.report(self.db, now_ms),
+                        coverage=queries.coverage(self.db, now_ms))
         return None
 
 
@@ -97,7 +106,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(payload)
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10000))
         names = self._own_names()
         # A page on another site can make the browser send a request
         # here. It cannot fake the Origin, and it cannot send JSON.
@@ -107,9 +116,18 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(403)
         if self.headers.get("Content-Type") != "application/json":
             return self._send(415)
-        if urlsplit(self.path).path != "/api/sync":
-            return self._send(404)
-        self._json(self.app.sync())
+        path = urlsplit(self.path).path
+        if path == "/api/sync":
+            return self._json(self.app.sync())
+        if path == "/api/report/seen":
+            try:
+                until_ms = json.loads(body)["until_ms"]
+            except (ValueError, KeyError, TypeError):
+                return self._send(400)
+            if not isinstance(until_ms, int) or until_ms > time.time() * 1000:
+                return self._send(400)
+            return self._json(self.app.report_seen(until_ms))
+        self._send(404)
 
     def log_message(self, *args):
         pass
