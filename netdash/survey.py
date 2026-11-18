@@ -22,6 +22,9 @@ LEARNING_DAYS = 7
 UPLOAD_FACTOR = 3
 UPLOAD_MARGIN = 100 * 1000 * 1000
 MIN_KNOWN_DAYS = 5          # of the 7 days that make "usual"
+# An hour counts as using an app from 1 MB. Less is a page or an ad
+# touching the app's servers, not use.
+APP_USE_MIN = 1000 * 1000
 SEVERITY_ORDER = "CASE severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END"
 
 
@@ -88,8 +91,9 @@ def _new_apps(db, now_ms, names):
     first_use = _first_use(db)
     for mac, key, app, category, start in db.execute(
             "SELECT u.mac, u.app_key, a.name, a.category, MIN(u.window_start_ms) "
-            "FROM app_usage u JOIN apps a USING (app_key) GROUP BY u.mac, u.app_key "
-            "HAVING MIN(u.window_start_ms) >= ?", (now_ms - WEEK,)):
+            "FROM app_usage u JOIN apps a USING (app_key) "
+            "WHERE u.bytes_up + u.bytes_down >= ? GROUP BY u.mac, u.app_key "
+            "HAVING MIN(u.window_start_ms) >= ?", (APP_USE_MIN, now_ms - WEEK)):
         if start < first_use[mac] + LEARNING_DAYS * DAY:
             continue  # still learning what this device uses
         # One flag per device and app, whatever day its first use turns

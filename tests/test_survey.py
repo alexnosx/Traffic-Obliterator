@@ -86,6 +86,19 @@ class RulesTest(SeededTest):
         self.assertEqual((flag["title"], flag["severity"], flag["event_ms"]),
                          ("TV used Zoom for the first time", "low", TOP - 2 * HOUR))
 
+    def new_app_flags(self):
+        survey.run(self.db, NOW, ROUTINE)
+        return {f["subject"]: f for f in survey.report(self.db, NOW)["recent"] if f["rule"] == "new_app"}
+
+    def test_a_touch_under_1_mb_is_not_use(self):
+        store.upsert_app_usage(self.db, [usage("aa:01", "AppleTV", TOP - 3 * HOUR, up=448, down=520)], NOW)
+        self.assertNotIn("key-AppleTV", self.new_app_flags())
+
+    def test_first_use_is_the_first_hour_of_at_least_1_mb(self):
+        store.upsert_app_usage(self.db, [usage("aa:01", "AppleTV", TOP - 3 * HOUR, up=448, down=520),
+                                         usage("aa:01", "AppleTV", TOP - HOUR, down=1 * MB)], NOW)
+        self.assertEqual(self.new_app_flags()["key-AppleTV"]["event_ms"], TOP - HOUR)
+
     def test_an_upload_spike_states_the_amount_and_the_usual(self):
         flag = self.flags[("upload_spike", "aa:01", "upload")]
         self.assertEqual(flag["severity"], "high")

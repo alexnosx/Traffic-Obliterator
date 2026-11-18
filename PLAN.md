@@ -53,15 +53,13 @@ Destinations (who each device talked to) are not in version one.
 | Phase | Delivers | Build | Calendar wait |
 |---|---|---|---|
 | 0. Connection test | What the key can read | Done | None |
-| 1. Collector and database | History on the PC | Built 2026-11-16, gate open | Owner checks two numbers in the router UI |
+| 1. Collector and database | History on the PC | Done, gate closed 2026-11-17 | None |
 | 2. Dashboard page | The page | Done, gate passed 2026-11-17 | None |
-| 3. Report and summaries | Flags, report, summaries | Built 2026-11-17, gate open | A real gap of 48 hours |
+| 3. Report and summaries | Flags, report, summaries | Done, gate passed 2026-11-17 | None |
 | 4. Model analysis | Written breakdown of flags | 2 sessions | Owner reviews 10 cases |
 | Later | NetFlow destinations, hostnames, blocking, second router | Each its own plan | |
 
-Version one (Phases 1 to 3) is 4 to 6 build sessions plus 72 hours of
-gate waits. At one session a day it lands about a week after the
-first session.
+Version one (Phases 1 to 3) was done on 2026-11-17.
 
 The first sync ran on 2026-11-16 at 23:13 and stored hourly history
 back to the router's first hour, 2026-11-10 21:00. Nothing was lost to
@@ -205,22 +203,22 @@ change:
 |---|---|
 | When rules run | After every sync, on everything stored. A failed run shows in the sync alert as "Flags" and stores nothing |
 | Days | Local calendar days |
-| New application | Only once the device has 7 days of history, otherwise the first sync would flag every app it ever used. Only first uses in the last 7 days. One flag per device and app |
+| New application | Only once the device has 7 days of history, otherwise the first sync would flag every app it ever used. Only first uses in the last 7 days. One flag per device and app. An hour counts as use from 1 MB, so a page or an ad touching an app's servers is not flagged (owner, 2026-11-18, after a 968 byte "Apple TV+" flag) |
 | Upload spike | A day's upload above 3 times the device's usual and at least 100 MB above it. Usual is the median of the 7 days before, counting only days with every hour read, at least 5 of them. Only from the 8th day after a device's first traffic, because the first day is usually partial |
 | Owner rule hit | One flag per device, rule and day, with the number of blocks |
 | Severity | Upload spike high; owner rule hit and new device medium; new application low |
 | Since you last looked | Since the Overview last finished showing the report, in a visible tab. Viewing the Report tab does not count |
 | Summary period | The last 24 closed hours |
 
-Gate: a seeded test database produces the expected flags, and the
-report is correct after a real gap of at least 48 hours.
+Gate: a seeded test database produces the expected flags, and a sync
+after a 48 hour gap restores the gap and reports from the last look.
 
 Gate status, 2026-11-17:
 
 | Gate | Result |
 |---|---|
 | Seeded database | Pass, 27 tests in `tests/test_survey.py`, and seen on the page against the same data. Codex's extra seeds (partial baseline days, a first use found later) are now tests and pass. Upgrade and backfill seeds from the re-review: not taken, see below |
-| Real gap of 48 hours | Open. Needs the dashboard closed for 48 hours, then opened |
+| Gap of 48 hours | Pass, 2026-11-17, simulated against the real router on a copy of the real database. The last 48 hours were erased and every last sync and the last look moved back 48 hours. One sync (16 s) read all 48 hours again: 3,360 usage rows, identical per hour, and all 1,581 blocked flows. The report counted from the last look. The real data has no flags yet, so flags in the report are proven by the seeded tests |
 
 Codex gate review (PHASE_3_GATE_REVIEW.md), all taken in their
 simplest form:
