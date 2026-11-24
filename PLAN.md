@@ -204,7 +204,7 @@ change:
 | When rules run | After every sync, on everything stored. A failed run shows in the sync alert as "Flags" and stores nothing |
 | Days | Local calendar days |
 | New application | Only once the device has 7 days of history, otherwise the first sync would flag every app it ever used. Only first uses in the last 7 days. One flag per device and app. An hour counts as use from 1 MB, so a page or an ad touching an app's servers is not flagged (owner, 2026-11-18, after a 968 byte "Apple TV+" flag) |
-| Upload spike | A day's upload above 3 times the device's usual and at least 100 MB above it. Usual is the median of the 7 days before, counting only days with every hour read, at least 5 of them. Only from the 8th day after a device's first traffic, because the first day is usually partial |
+| Upload spike | A day's upload above 3 times the device's usual and at least 100 MB above it. Usual is the median of the 7 days before, counting only days with every hour read, at least 5 of them. Only from the 8th day after a device's first traffic, because the first day is usually partial. The upload must also be at least 5% of that day's download: downloading sends back about 2% as acknowledgements (owner, 2026-11-24, after a TV streaming 6.7 GB was flagged for 124 MB up) |
 | Owner rule hit | One flag per device, rule and day, with the number of blocks |
 | Severity | Upload spike high; owner rule hit and new device medium; new application low |
 | Since you last looked | Since the Overview last finished showing the report, in a visible tab. Viewing the Report tab does not count |

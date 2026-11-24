@@ -118,6 +118,19 @@ class RulesTest(SeededTest):
                                     for hour in range(TOP - 10 * DAY, TOP, HOUR)], NOW)
         self.assertEqual(survey.run(db, NOW, ROUTINE), 0)
 
+    def test_upload_under_5_percent_of_the_download_is_not_a_spike(self):
+        # Streaming 10 GB sends back about 2% as acknowledgements.
+        db = store.open_db(":memory:")
+        self.addCleanup(db.close)
+        store.upsert_devices(db, [Device(mac="aa:01", name="TV")], FIRST_SYNC)
+        rows = [usage("aa:01", "Netflix", hour, up=1 * MB, down=10 * MB)
+                for hour in range(TOP - 10 * DAY, TOP, HOUR)]
+        rows.append(usage("aa:01", "Stream", TOP - 2 * HOUR, up=300 * MB, down=10000 * MB))
+        store.upsert_app_usage(db, rows, NOW)
+        survey.run(db, NOW, ROUTINE)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM flags WHERE rule = 'upload_spike'")
+                         .fetchone()[0], 0)
+
     def test_a_day_with_only_some_hours_read_is_not_a_baseline_day(self):
         # Ten days with one hour read each: no complete day, no baseline.
         db = store.open_db(":memory:")

@@ -21,6 +21,9 @@ LEARNING_DAYS = 7
 # if it is also at least 100 MB above it.
 UPLOAD_FACTOR = 3
 UPLOAD_MARGIN = 100 * 1000 * 1000
+# Downloading sends back about 2% as acknowledgements, so a day's upload
+# counts only from 5% of its download.
+UPLOAD_SHARE = 0.05
 MIN_KNOWN_DAYS = 5          # of the 7 days that make "usual"
 # An hour counts as using an app from 1 MB. Less is a page or an ad
 # touching the app's servers, not use.
@@ -111,10 +114,12 @@ def _upload_spikes(db, now_ms, names):
     hours_read = Counter(day_of(ms) for ms in _known_hours(db, since, now_ms))
     known = {day for day, hours in hours_read.items() if hours >= _hours_in(day)}
     daily = defaultdict(Counter)
-    for mac, start, up in db.execute(
-            "SELECT mac, window_start_ms, SUM(bytes_up) FROM app_usage "
+    daily_down = defaultdict(Counter)
+    for mac, start, up, down in db.execute(
+            "SELECT mac, window_start_ms, SUM(bytes_up), SUM(bytes_down) FROM app_usage "
             "WHERE window_start_ms >= ? GROUP BY mac, window_start_ms", (since,)):
         daily[mac][day_of(start)] += up
+        daily_down[mac][day_of(start)] += down
     today = day_of(now_ms)
     for mac, days in daily.items():
         for back in range(7):
@@ -128,7 +133,8 @@ def _upload_spikes(db, now_ms, names):
                 continue
             usual = statistics.median(days[d] for d in before)
             up = days[day]
-            if up > UPLOAD_FACTOR * usual and up - usual >= UPLOAD_MARGIN:
+            if (up > UPLOAD_FACTOR * usual and up - usual >= UPLOAD_MARGIN
+                    and up >= UPLOAD_SHARE * daily_down[mac][day]):
                 yield dict(rule="upload_spike", mac=mac, subject="upload", day=day,
                            severity="high",
                            title="%s uploaded %s on %s" % (names.get(mac, mac), fmt_bytes(up),
