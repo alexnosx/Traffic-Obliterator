@@ -22,8 +22,10 @@ The existing collector already skips undeclared sources and commits each success
 
 The milestone ends when the test family can load, probe and sync without family-specific branches in shared code, and UniFi passes its regression checks.
 
-## When a second router is available
+## Follow-up: OpenWrt adapter
 
-Qualify the actual firmware, local read interface and account permissions. The TP-Link NX510v (EU1) V1 is a candidate. Determine how credentials would be handled if the interface requires an admin login. Check the Python prerequisite on the friend’s PC before sharing the Windows launcher.
+- [ ] After the main implementation is complete, qualify and implement the OpenWrt adapter on the ASUS TUF-AX6000. The unit currently runs OpenWrt `23.05.5 r24106-10cc5fcd00`.
 
-Before offering a dashboard on that household’s data, address the display differences described below. For a complete current-client snapshot, reconcile departures only after a successful full read. Label local discovery times as first observed by the dashboard. Hide panels and summaries whose inputs are unavailable. Choose traffic-counter and history support from actual measurements and the friend’s interests at that stage.
+Check the router's operating mode, local read permissions, and authenticated `ubus` access over the LAN. Verify the client inventory and WAN byte counters against LuCI. Check whether `nlbwmon` and firewall logging already provide per-device usage and blocked events. Implement only the sources verified on the unit. Treat port-based protocol labels separately from application usage. Validate the adapter on a supported OpenWrt release before routine use, since the [23.05 series has reached end of support](https://lists.openwrt.org/pipermail/openwrt-announce/2025-August/000070.html).
+
+Before offering the dashboard on that household’s data, reconcile departures only after a successful full client snapshot. Label local discovery times as first observed by the dashboard. Hide panels and summaries whose inputs are unavailable. Confirm the Python prerequisite before sharing the Windows launcher.

@@ -279,8 +279,11 @@ It also needs an always-on listener, a fixed address for the PC, a
 firewall rule, and an answer to who operates an IP address. Codex
 findings 2, 4 and the UDP half of 7 apply when it is picked up.
 
+After the main implementation is complete, pick up the
+[OpenWrt adapter task for the ASUS TUF-AX6000](Modular-router-implementation-plan.md#follow-up-openwrt-adapter).
+
 Also later: hostnames from a DNS source, blocking from the dashboard,
-a second router adapter, a gateway that logs allowed flows.
+and a gateway that logs allowed flows.
 
 ## Risks
 
