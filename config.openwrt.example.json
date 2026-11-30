@@ -1,0 +1,7 @@
+{
+  "router": {
+    "adapter": "openwrt",
+    "host": "https://router.example",
+    "username": "monitor"
+  }
+}

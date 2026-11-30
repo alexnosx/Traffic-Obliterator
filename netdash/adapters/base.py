@@ -16,6 +16,7 @@ from typing import Iterable, List, Optional
 
 # Capability flags
 CAP_DEVICES = "devices"            # list of devices on the network
+CAP_DHCP_LEASES = "dhcp_leases"    # DHCP snapshot, with no presence guarantee
 CAP_FLOWS = "flows"                # allowed traffic: who called where
 CAP_APP_USAGE = "app_usage"        # per-device usage by application
 CAP_BLOCKED = "blocked_flows"      # flows the router's firewall blocked
@@ -35,6 +36,13 @@ class Device:
     online: bool = True
     first_seen_ms: int = 0          # as the router remembers it, 0 if unknown
     last_seen_ms: int = 0
+
+
+@dataclass
+class DhcpLease:
+    ip: str
+    hostname: str = ""
+    mac: str = ""
 
 
 @dataclass
@@ -78,6 +86,7 @@ class RouterError(Exception):
 class RouterAdapter(ABC):
     name = "base"                   # value used in config.json
     label = "Base adapter"          # shown to people
+    database_name = "netdash.db"
     capabilities: frozenset = frozenset()
     # Block policies that fire constantly and mean nothing on their own.
     # The page folds them away.
@@ -100,6 +109,10 @@ class RouterAdapter(ABC):
         must never contain credentials."""
 
     def get_devices(self) -> List[Device]:
+        raise NotImplementedError
+
+    def get_dhcp_leases(self) -> List[DhcpLease]:
+        """Return the complete lease snapshot or raise RouterError."""
         raise NotImplementedError
 
     def get_flows(self, since_ms: int, until_ms: int) -> Iterable[Flow]:

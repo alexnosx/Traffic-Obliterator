@@ -16,7 +16,7 @@ from typing import Optional
 
 from . import store, survey
 from .adapters import load_adapter
-from .adapters.base import CAP_APP_USAGE, CAP_BLOCKED, CAP_DEVICES, CAP_FLOWS
+from .adapters.base import CAP_APP_USAGE, CAP_BLOCKED, CAP_DEVICES, CAP_DHCP_LEASES, CAP_FLOWS
 from .config import DATA_DIR, load_config
 
 HOUR = 3600 * 1000
@@ -30,6 +30,12 @@ def _since(last_good: Optional[int], now_ms: int) -> int:
 
 def _devices(adapter, db, now_ms, last_good):
     store.upsert_devices(db, adapter.get_devices(), now_ms)
+
+
+def _dhcp_leases(adapter, db, now_ms, last_good):
+    leases = adapter.get_dhcp_leases()
+    store.replace_dhcp_leases(db, leases)
+    return len(leases)
 
 
 def _app_usage(adapter, db, now_ms, last_good):
@@ -46,6 +52,7 @@ def _flows(adapter, db, now_ms, last_good):
 
 SOURCES = (
     ("devices", {CAP_DEVICES}, _devices),
+    ("dhcp_leases", {CAP_DHCP_LEASES}, _dhcp_leases),
     ("app_usage", {CAP_APP_USAGE}, _app_usage),
     ("flows", {CAP_FLOWS, CAP_BLOCKED}, _flows),
 )
@@ -60,7 +67,7 @@ def sync(adapter, db, now_ms: Optional[int] = None) -> dict:
         before = sum(store.counts(db).values())
         try:
             with db:  # one transaction: all of this source, or none of it
-                read(adapter, db, now_ms, store.last_good(db, source))
+                count = read(adapter, db, now_ms, store.last_good(db, source))
                 store.set_last_good(db, source, now_ms)
         except Exception as exc:
             report[source] = {"ok": False, "added": 0,
@@ -68,7 +75,11 @@ def sync(adapter, db, now_ms: Optional[int] = None) -> dict:
         else:
             report[source] = {"ok": True,
                               "added": sum(store.counts(db).values()) - before}
+            if source == CAP_DHCP_LEASES:
+                report[source]["leases_read"] = count
     # The rules run on whatever is stored, after every sync.
+    if not adapter.capabilities & {CAP_DEVICES, CAP_APP_USAGE, CAP_BLOCKED, CAP_FLOWS}:
+        return report
     try:
         with db:
             added = survey.run(db, now_ms, adapter.routine_policies)
@@ -82,15 +93,22 @@ def sync(adapter, db, now_ms: Optional[int] = None) -> dict:
 
 def describe(report: dict) -> list:
     """A sync report as lines for the console."""
-    return ["  %-12s %s" % (source, "%d rows added" % result["added"] if result["ok"]
-                            else "FAILED  %s" % result["error"])
-            for source, result in report.items()]
+    lines = []
+    for source, result in report.items():
+        if not result["ok"]:
+            status = "FAILED  %s" % result["error"]
+        elif "leases_read" in result:
+            status = "%d leases read" % result["leases_read"]
+        else:
+            status = "%d rows added" % result["added"]
+        lines.append("  %-12s %s" % (source, status))
+    return lines
 
 
 def main() -> int:
     adapter = load_adapter(load_config()["router"])
     DATA_DIR.mkdir(exist_ok=True)
-    db = store.open_db(DATA_DIR / "netdash.db")
+    db = store.open_db(DATA_DIR / adapter.database_name)
     started = time.time()
     report = sync(adapter, db)
     for line in describe(report):

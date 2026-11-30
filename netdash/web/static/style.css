@@ -170,3 +170,4 @@ ul.summaries li { padding: 8px 0; border-bottom: 1px solid var(--grid); }
   white-space: nowrap;
 }
 #tip b { display: block; font-weight: 600; }
+[data-inventory="dhcp-leases"] nav { display: none; }

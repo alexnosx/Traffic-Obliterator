@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS flows (
     stored_ms INTEGER);
 CREATE TABLE IF NOT EXISTS sync_state (
     source TEXT PRIMARY KEY, last_good_ms INTEGER);
+CREATE TABLE IF NOT EXISTS dhcp_leases (
+    ip TEXT, hostname TEXT, mac TEXT);
 CREATE TABLE IF NOT EXISTS synced_hours (
     hour_ms INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS flags (
@@ -65,6 +67,20 @@ def upsert_devices(db, devices: Iterable[Device], now_ms: int) -> None:
             link=d.link, band=d.band, signal_dbm=d.signal_dbm,
             online=int(d.online), first_seen_ms=d.first_seen_ms,
             last_seen_ms=d.last_seen_ms, stored_ms=now_ms))
+
+
+def replace_dhcp_leases(db, leases):
+    """Replace the snapshot within the collector's source transaction."""
+    db.execute("DELETE FROM dhcp_leases")
+    db.executemany("INSERT INTO dhcp_leases (ip, hostname, mac) VALUES (?, ?, ?)",
+                   ((lease.ip, lease.hostname, lease.mac) for lease in leases))
+
+
+def dhcp_lease_snapshot(db):
+    return {"last_good_ms": last_good(db, "dhcp_leases"),
+            "leases": [dict(ip=ip, hostname=name, mac=mac) for ip, name, mac in db.execute(
+                "SELECT ip, hostname, mac FROM dhcp_leases "
+                "ORDER BY instr(ip, ':'), hostname COLLATE NOCASE, ip, mac")]}
 
 
 def upsert_app_usage(db, rows: Iterable[AppUsage], now_ms: int) -> None:

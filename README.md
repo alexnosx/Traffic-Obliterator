@@ -18,6 +18,32 @@ Status: connection test, collector, dashboard page, flags and report.
 `config.json` holds your router key and `data/` holds your network
 history. Both are listed in `.gitignore`. Do not share either one.
 
+## OpenWrt pilot on the ASUS TUF-AX6000
+
+Use the `codex/openwrt-qualification` branch with Python 3.8 or newer.
+The pilot was tested offline against OpenWrt response shapes. Its first
+live check is on the ASUS running OpenWrt 23.05.5.
+
+1. Connect the PC to the ASUS LAN. The router needs an existing HTTPS
+   management interface with authenticated `ubus` available at `/ubus`.
+   Use an account allowed to read `luci-rpc.getDHCPLeases`. The probe also
+   attempts optional firmware and WAN reads.
+2. Copy `config.openwrt.example.json` to `config.json` in a separate checkout
+   for this household. Set the HTTPS origin and your RPC username. Use the
+   name on the router certificate. If it uses a local certificate authority,
+   add `"ca_file"` under `router` with the path to its trusted PEM file.
+3. Run **Test Router Connection.bat** and enter the router password at the
+   prompt. Look for **available** next to **DHCP lease snapshot**. The report
+   gives counts and read errors. It does not include the lease rows.
+4. Run **Open Dashboard.bat**, enter your password, and compare the DHCP
+   leases displayed with LuCI. Use **Sync now** to read another snapshot.
+   A failed read leaves the most recent successful snapshot on screen.
+
+The app stores the leases locally in `data/netdash-openwrt.db`. Leases are
+address assignments and can persist after disconnect. WAN bytes are probe
+diagnostics. Application usage, blocked flows and rule flags require
+other data sources.
+
 ## Layout
 
     netdash/adapters/base.py    the contract every router adapter implements
@@ -51,6 +77,6 @@ The core only sees the normalized records in `adapters/base.py`
 `tests/test_router_family.py` runs a devices-only family through the
 config loader, connection test and sync.
 
-The page does not hide sections yet. On a router without app usage or
-blocked flows, the traffic and blocked sections would show "No data"
-and zero. Adapt the page before using it with such a router.
+A lease-only adapter gets the DHCP snapshot view. For other reduced
+source sets, check the dashboard before sharing it as available features
+can differ by family.

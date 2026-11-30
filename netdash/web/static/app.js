@@ -277,6 +277,22 @@ async function devices() {
   ];
 }
 
+async function dhcpLeases() {
+  const data = await api("/api/dhcp-leases");
+  return [
+    el("h2", null, "DHCP leases"),
+    el("p", { class: "sub" }, "Addresses assigned by the router. A lease can remain after a device disconnects."),
+    data.last_good_ms ? el("p", { class: "sub" }, "Last successful read " + stamp(data.last_good_ms)) : null,
+    data.leases.length ? card(null, table(
+      [["Host name"], ["IP address"], ["MAC address"]],
+      data.leases.map((lease) => el("tr", null,
+        el("td", null, lease.hostname || "Unknown"),
+        el("td", null, lease.ip), el("td", null, lease.mac || "Unavailable")))))
+      : el("p", { class: "empty" }, data.last_good_ms === null
+        ? "Waiting for the first successful lease read." : "No leases in the last read."),
+  ].filter(Boolean);
+}
+
 function flowTable(flows, totalCount) {
   if (!flows.length) return el("p", { class: "empty" }, "Nothing was blocked apart from routine noise.");
   const cut = totalCount > flows.length
@@ -340,7 +356,8 @@ async function blocked() {
 }
 
 // ---- sync state ----
-const SOURCES = { devices: "Devices", app_usage: "App usage", flows: "Blocked traffic", flags: "Flags" };
+const SOURCES = { devices: "Devices", dhcp_leases: "DHCP leases", app_usage: "App usage",
+                  flows: "Blocked traffic", flags: "Flags" };
 // A Sync now request that did not complete stays on screen until a
 // later one completes.
 let syncRequestError = null;
@@ -370,8 +387,9 @@ async function refreshStatus() {
 async function render() {
   hideTip();
   const [, view, argument] = location.hash.split("/");
-  const views = { overview, report, devices, blocked, device: () => device(decodeURIComponent(argument || "")) };
-  const name = view in views ? view : "overview";
+  const views = document.body.dataset.inventory === "dhcp-leases" ? { overview: dhcpLeases }
+    : { overview, report, devices, blocked, device: () => device(decodeURIComponent(argument || "")) };
+  const name = Object.prototype.hasOwnProperty.call(views, view) ? view : "overview";
   for (const link of document.querySelectorAll("nav a")) {
     link.classList.toggle("current", link.dataset.view === (name === "device" ? "devices" : name));
   }

@@ -26,6 +26,13 @@ The milestone ends when the test family can load, probe and sync without family-
 
 - [ ] After the main implementation is complete, qualify and implement the OpenWrt adapter on the ASUS TUF-AX6000. The unit currently runs OpenWrt `23.05.5 r24106-10cc5fcd00`.
 
+The `codex/openwrt-qualification` branch has a registered OpenWrt adapter
+and a dashboard view for its last successful DHCP snapshot. Configuration
+and launch steps are in the [README](README.md#openwrt-pilot-on-the-asus-tuf-ax6000).
+The remaining gate is to run the connection test and dashboard on the
+actual unit, compare the lease list with LuCI, and verify that a refresh
+reflects a change in the router's lease list.
+
 The first step is a read-only probe over the router's existing LAN HTTPS connection. Run this from the project folder while connected to the ASUS LAN:
 
 ```powershell
@@ -36,4 +43,7 @@ Use the host name that matches the router's certificate. For a locally issued ce
 
 Check the router's operating mode, local read permissions, and authenticated `ubus` access over the LAN. Verify the client inventory and WAN byte counters against LuCI. Check whether `nlbwmon` and firewall logging already provide per-device usage and blocked events. Implement only the sources verified on the unit. Treat port-based protocol labels separately from application usage. Validate the adapter on a supported OpenWrt release before routine use, since the [23.05 series has reached end of support](https://lists.openwrt.org/pipermail/openwrt-announce/2025-August/000070.html).
 
-Before offering the dashboard on that household’s data, reconcile departures only after a successful full client snapshot. Label local discovery times as first observed by the dashboard. Hide panels and summaries whose inputs are unavailable. Confirm the Python prerequisite before sharing the Windows launcher.
+A successful lease read replaces the previous snapshot. Label leases as
+address assignments and keep presence, app usage and blocked-flow panels
+out of this view. Revisit those views once the router supplies suitable
+evidence.

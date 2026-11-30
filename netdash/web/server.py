@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .. import collector, store, survey
 from ..adapters import load_adapter
+from ..adapters.base import CAP_DHCP_LEASES
 from ..config import DATA_DIR, load_config
 from . import queries
 
@@ -35,6 +36,7 @@ class App:
     def __init__(self, db, adapter):
         self.db = db
         self.adapter = adapter
+        self.lease_view = adapter.capabilities == {CAP_DHCP_LEASES}
         self.last_sync = None
 
     def sync(self) -> dict:
@@ -58,6 +60,10 @@ class App:
         if path == "/api/status":
             return dict(queries.status(self.db), app="netdash", now_ms=now_ms,
                         last_sync=self.last_sync)
+        if self.lease_view:
+            if path == "/api/dhcp-leases":
+                return store.dhcp_lease_snapshot(self.db)
+            return None
         if path == "/api/overview":
             return queries.overview(self.db, now_ms, routine)
         if path == "/api/devices":
@@ -102,7 +108,10 @@ class _Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path in FILES:
             name, content_type = FILES[url.path]
-            return self._send(200, (STATIC / name).read_bytes(), content_type)
+            body = (STATIC / name).read_bytes()
+            if url.path == "/" and self.app.lease_view:
+                body = body.replace(b"<body>", b'<body data-inventory="dhcp-leases">', 1)
+            return self._send(200, body, content_type)
         payload = self.app.get(url.path, parse_qs(url.query))
         if payload is None:
             return self._send(404)
@@ -187,7 +196,7 @@ def main(argv=None) -> int:
         return 0
     adapter = load_adapter(load_config()["router"])
     DATA_DIR.mkdir(exist_ok=True)
-    app = App(store.open_db(DATA_DIR / "netdash.db"), adapter)
+    app = App(store.open_db(DATA_DIR / adapter.database_name), adapter)
     try:
         httpd = make_server(app)
     except OSError:

@@ -8,6 +8,7 @@ from .base import RouterAdapter
 
 ADAPTERS = {
     "unifi": "netdash.adapters.unifi:UniFiAdapter",
+    "openwrt": "netdash.adapters.openwrt:OpenWrtAdapter",
 }
 
 
