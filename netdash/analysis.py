@@ -172,8 +172,11 @@ class Ollama:
             raise OllamaUnavailable("Choose an installed local Ollama model for flag analysis.")
 
     def chat(self, messages, schema):
+        # Thinking off: a thinking model (Gemma 4) otherwise reasons past
+        # the timeout without writing the answer. Others accept it too.
         reply = self._request("/api/chat", dict(model=self.model, messages=messages, format=schema,
-                                               stream=False, options={"temperature": 0}), timeout=120)
+                                               stream=False, think=False,
+                                               options={"temperature": 0}), timeout=120)
         if not isinstance(reply, dict) or not isinstance(reply.get("message"), dict):
             return None
         return reply["message"].get("content")

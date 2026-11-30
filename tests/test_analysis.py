@@ -106,6 +106,16 @@ class OllamaTest(unittest.TestCase):
                 client.check_local()
             client._request.assert_not_called()
 
+    def test_chat_switches_model_thinking_off(self):
+        # A thinking model otherwise spends minutes reasoning and never
+        # writes the answer before the timeout.
+        client = analysis.Ollama("model:latest")
+        client._request = Mock(return_value={"message": {"content": "{}"}})
+        client.chat([{"role": "user", "content": "case"}], {"type": "object"})
+        path, payload = client._request.call_args.args
+        self.assertEqual(path, "/api/chat")
+        self.assertIs(payload["think"], False)
+
     def test_remote_model_metadata_refuses_the_case_before_chat(self):
         client = analysis.Ollama("model:latest")
         client._request = Mock(return_value={"remote_host": "https://example.test",
