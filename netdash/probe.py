@@ -15,12 +15,12 @@ def main() -> int:
     print("Testing        : %s (read-only)\n" % config["router"].get("host"))
     result = adapter.probe()
 
-    for check in result["checks"]:
+    for check in result.get("checks", []):
         if check["ok"]:
-            count = "" if check["count"] is None else " (%d items)" % check["count"]
-            line = "OK%s" % count
-        elif check["status"] is None:
-            line = "NO ANSWER  %s" % check["error"][:70]
+            count = check.get("count")
+            line = "OK" + ("" if count is None else " (%d items)" % count)
+        elif check.get("status") is None:
+            line = "NO ANSWER  %s" % (check.get("error") or "")[:70]
         else:
             line = "HTTP %s" % check["status"]
         print("  %-52s %s" % (check["purpose"], line))
@@ -40,12 +40,12 @@ def main() -> int:
               ("blocked_flows", "Blocked traffic"),
               ("app_usage", "Usage by application"))
     for key, label in labels:
-        print("  %-28s %s" % (label, "available" if verdict[key] else "NOT available"))
+        if key in verdict:  # a router family reports only what it tested
+            print("  %-28s %s" % (label, "available" if verdict[key] else "NOT available"))
     print("")
     for label, value in result.get("findings", {}).items():
         print("  %-28s %s" % (label, value))
     print("\nSaved details to %s" % out)
-    print("The API key is not stored in that file.")
     return 0
 
 

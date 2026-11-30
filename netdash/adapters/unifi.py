@@ -18,6 +18,7 @@ from .base import (CAP_APP_USAGE, CAP_BACKFILL, CAP_BLOCKED, CAP_DEVICES,
                    AppUsage, Device, Flow, RouterAdapter, RouterError)
 
 BANDS = {"ng": "2.4", "na": "5", "6e": "6"}
+PLACEHOLDER = "PASTE_YOUR_API_KEY_HERE"   # as in config.example.json
 # Category names the router gets wrong. Checked 2026-11-17 on Network
 # 11.0.99: category 28 holds only AI services (ChatGPT, Claude, DeepSeek,
 # Perplexity, Grok, Poe, NotebookLM, Midjourney, Suno). The fix applies
@@ -93,6 +94,9 @@ class UniFiAdapter(RouterAdapter):
         self.host = host
         self.base = host + "/proxy/network"
         self.site = config.get("site", "default")
+        if config.get("api_key", "") in ("", PLACEHOLDER):
+            raise SystemExit("No API key yet. Open config.json and replace %s with "
+                             "the key from your router." % PLACEHOLDER)
         self.api_key = config["api_key"]
         # UniFi consoles ship with a self-signed certificate, so
         # verification is off by default for this LAN-only connection.

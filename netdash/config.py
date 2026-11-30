@@ -7,7 +7,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "config.json"
 DATA_DIR = ROOT / "data"
-PLACEHOLDER = "PASTE_YOUR_API_KEY_HERE"
 
 
 def load_config() -> dict:
@@ -20,10 +19,8 @@ def load_config() -> dict:
         config = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         raise SystemExit("config.json is not valid JSON: %s" % exc)
-    router = config.get("router") or {}
-    if router.get("api_key", PLACEHOLDER) in ("", PLACEHOLDER):
-        raise SystemExit(
-            "No API key yet. Open config.json and replace %s with the key "
-            "from your router." % PLACEHOLDER
-        )
+    # The router's own settings, credentials included, are checked by
+    # its adapter.
+    if not isinstance(config.get("router"), dict):
+        raise SystemExit('config.json needs a "router" section. See config.example.json.')
     return config

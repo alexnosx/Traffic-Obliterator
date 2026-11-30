@@ -35,9 +35,22 @@ history. Both are listed in `.gitignore`. Do not share either one.
 ## Supporting another router
 
 The core only sees the normalized records in `adapters/base.py`
-(Device, Flow, AppUsage). To add a router brand:
+(Device, Flow, AppUsage). To add a router family:
 
-1. Create `netdash/adapters/<brand>.py` with a `RouterAdapter` subclass.
-2. Implement `probe()` and whichever `get_*` methods the router can feed.
-3. Declare its `capabilities`. Sections the router cannot feed are hidden.
-4. Add one line to `ADAPTERS` in `netdash/adapters/__init__.py`.
+1. Create `netdash/adapters/<family>.py` with a `RouterAdapter` subclass.
+2. In its `__init__`, check its own settings from the `router` section of
+   `config.json`, credentials included, and stop with a clear message
+   when one is missing. The shared loader does not look inside.
+3. Declare its `capabilities`. The collector reads only those sources.
+4. Implement the `get_*` methods for those capabilities, and `probe()`
+   as described in its docstring in `base.py`.
+5. Add one line to `ADAPTERS` in `netdash/adapters/__init__.py`.
+6. Add tests with a sanitized sample of the router's answers: no real
+   addresses, names or credentials.
+
+`tests/test_router_family.py` runs a devices-only family through the
+config loader, connection test and sync.
+
+The page does not hide sections yet. On a router without app usage or
+blocked flows, the traffic and blocked sections would show "No data"
+and zero. Adapt the page before using it with such a router.

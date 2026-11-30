@@ -89,7 +89,15 @@ class RouterAdapter(ABC):
     @abstractmethod
     def probe(self) -> dict:
         """Read-only connection test. Returns a report of what this
-        router exposes, used to confirm capabilities before first use."""
+        router exposes, used to confirm capabilities before first use.
+
+        Required: "reachable" (bool) and "verdict", a dict from a
+        capability name above to True or False, holding only the
+        capabilities this probe tested. Optional: "checks", a list of
+        {"purpose", "ok", "count", "status", "error"} (count, status and
+        error may be missing or None), and "findings", a dict of label
+        to value. The whole report is printed and saved to data/, so it
+        must never contain credentials."""
 
     def get_devices(self) -> List[Device]:
         raise NotImplementedError
