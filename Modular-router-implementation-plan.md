@@ -26,6 +26,14 @@ The milestone ends when the test family can load, probe and sync without family-
 
 - [ ] After the main implementation is complete, qualify and implement the OpenWrt adapter on the ASUS TUF-AX6000. The unit currently runs OpenWrt `23.05.5 r24106-10cc5fcd00`.
 
+The first step is a read-only probe over the router's existing LAN HTTPS connection. Run this from the project folder while connected to the ASUS LAN:
+
+```powershell
+python -m netdash.openwrt_probe https://ROUTER_HOST --username ROUTER_USER
+```
+
+Use the host name that matches the router's certificate. For a locally issued certificate, pass the trusted PEM file with `--ca-file`. The probe prompts for the password and prints the firmware, DHCP lease counts and WAN counters or the error for each read. Run it twice around one known transfer and compare with LuCI. DHCP lease counts are not live presence or a unique device count.
+
 Check the router's operating mode, local read permissions, and authenticated `ubus` access over the LAN. Verify the client inventory and WAN byte counters against LuCI. Check whether `nlbwmon` and firewall logging already provide per-device usage and blocked events. Implement only the sources verified on the unit. Treat port-based protocol labels separately from application usage. Validate the adapter on a supported OpenWrt release before routine use, since the [23.05 series has reached end of support](https://lists.openwrt.org/pipermail/openwrt-announce/2025-August/000070.html).
 
 Before offering the dashboard on that household’s data, reconcile departures only after a successful full client snapshot. Label local discovery times as first observed by the dashboard. Hide panels and summaries whose inputs are unavailable. Confirm the Python prerequisite before sharing the Windows launcher.
