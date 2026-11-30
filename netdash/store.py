@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS flags (
     PRIMARY KEY (rule, mac, subject, day));
 CREATE TABLE IF NOT EXISTS seen (
     flag_seq INTEGER PRIMARY KEY, shown_ms INTEGER);
+CREATE TABLE IF NOT EXISTS analyses (
+    flag_seq INTEGER, model TEXT, prompt_version TEXT, evidence TEXT, answer TEXT,
+    PRIMARY KEY (flag_seq, model, prompt_version));
 """
 
 
@@ -137,6 +140,19 @@ def last_seen(db) -> tuple:
     row = db.execute("SELECT flag_seq, shown_ms FROM seen "
                      "ORDER BY flag_seq DESC LIMIT 1").fetchone()
     return tuple(row) if row else (0, None)
+
+
+def saved_analysis(db, key: tuple, evidence: str) -> Optional[str]:
+    row = db.execute("SELECT answer FROM analyses WHERE flag_seq = ? AND model = ? "
+                     "AND prompt_version = ? AND evidence = ?", (*key, evidence)).fetchone()
+    return row[0] if row else None
+
+
+def save_analysis(db, key: tuple, evidence: str, answer: str) -> None:
+    flag_seq, model, prompt_version = key
+    _upsert(db, "analyses", ["flag_seq", "model", "prompt_version"],
+            dict(flag_seq=flag_seq, model=model, prompt_version=prompt_version,
+                 evidence=evidence, answer=answer))
 
 
 def counts(db) -> dict:

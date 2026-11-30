@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .. import collector, store, survey
+from .. import analysis, collector, store, survey
 from ..adapters import load_adapter
 from ..config import DATA_DIR, load_config
 from . import queries
@@ -32,9 +32,10 @@ class App:
     """What a request needs: the database, the router adapter, and the
     outcome of the last sync this server ran."""
 
-    def __init__(self, db, adapter):
+    def __init__(self, db, adapter, model=None):
         self.db = db
         self.adapter = adapter
+        self.model = model
         self.last_sync = None
 
     def sync(self) -> dict:
@@ -68,7 +69,8 @@ class App:
             return queries.blocked(self.db, now_ms, routine)
         if path == "/api/report":
             return dict(survey.report(self.db, now_ms),
-                        coverage=queries.coverage(self.db, now_ms))
+                        coverage=queries.coverage(self.db, now_ms),
+                        **({"analysis_model": self.model.model} if self.model else {}))
         return None
 
 
@@ -93,8 +95,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _json(self, payload) -> None:
-        self._send(200, json.dumps(payload).encode(), "application/json")
+    def _json(self, payload, status=200) -> None:
+        self._send(status, json.dumps(payload).encode(), "application/json")
 
     def do_GET(self):
         if self.headers.get("Host") not in self._own_names():
@@ -133,7 +135,28 @@ class _Handler(BaseHTTPRequestHandler):
             except (ValueError, KeyError, TypeError):
                 result = None
             return self._send(400) if result is None else self._json(result)
+        if path == "/api/analyze":
+            return self._analyze(body)
         self._send(404)
+
+    def _analyze(self, body):
+        try:
+            flag_id = json.loads(body)["flag_id"]
+        except (ValueError, KeyError, TypeError, RecursionError):
+            flag_id = None
+        if type(flag_id) is not int or not 0 < flag_id < 2**63:
+            return self._json({"error": "Invalid flag ID."}, 400)
+        if self.app.model is None:
+            return self._json({"error": "Flag analysis is disabled. Configure an Ollama model first."}, 503)
+        try:
+            result = analysis.analyze(self.app.db, flag_id, self.app.model)
+        except analysis.OllamaUnavailable as exc:
+            return self._json({"error": str(exc)}, 503)
+        except analysis.InvalidAnswer:
+            return self._json({"error": "The model did not return a valid analysis after two attempts."}, 502)
+        if result is None:
+            return self._json({"error": "Flag not found."}, 404)
+        return self._json(result)
 
     def log_message(self, *args):
         pass
@@ -185,9 +208,16 @@ def main(argv=None) -> int:
         print("The dashboard is already running. Opening it.")
         show()
         return 0
-    adapter = load_adapter(load_config()["router"])
+    config = load_config()
+    adapter = load_adapter(config["router"])
+    settings = config.get("analysis", {})
+    model = settings.get("model", "") if isinstance(settings, dict) else None
+    if not isinstance(model, str):
+        raise SystemExit('In config.json, "analysis" must hold a "model" string.')
+    model = model.strip()
     DATA_DIR.mkdir(exist_ok=True)
-    app = App(store.open_db(DATA_DIR / "netdash.db"), adapter)
+    app = App(store.open_db(DATA_DIR / "netdash.db"), adapter,
+              analysis.Ollama(model) if model else None)
     try:
         httpd = make_server(app)
     except OSError:

@@ -145,10 +145,12 @@ td.wrap { overflow-wrap: anywhere; }
 
 /* flags: severity is always written out, the color only repeats it */
 ul.flags, ul.summaries { list-style: none; margin: 0; padding: 0; }
-ul.flags li { display: grid; grid-template-columns: 88px 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--grid); }
-ul.flags li:last-child, ul.summaries li:last-child { border-bottom: 0; }
+ul.flags > li { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--grid); }
+ul.flags > li:last-child, ul.summaries li:last-child { border-bottom: 0; }
 ul.flags b { font-weight: 600; overflow-wrap: anywhere; }
 ul.flags small { display: block; color: var(--ink-2); margin-top: 2px; }
+.flag-analysis { margin-top: 8px; overflow-wrap: anywhere; }
+.flag-analysis pre { white-space: pre-wrap; }
 .sev { font-size: 13px; color: var(--ink-2); white-space: nowrap; }
 .sev.high .dot { background: var(--critical); }
 .sev.medium .dot { background: var(--serious); }

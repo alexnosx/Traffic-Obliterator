@@ -56,7 +56,7 @@ Destinations (who each device talked to) are not in version one.
 | 1. Collector and database | History on the PC | Done, gate closed 2026-11-17 | None |
 | 2. Dashboard page | The page | Done, gate passed 2026-11-17 | None |
 | 3. Report and summaries | Flags, report, summaries | Done, gate passed 2026-11-17 | None |
-| 4. Model analysis | Written breakdown of flags | 2 sessions | Owner reviews 10 cases |
+| 4. Model analysis | Written breakdown of flags | Implemented, offline tests | Owner reviews 10 cases |
 | Later | NetFlow destinations, hostnames, blocking, second router | Each its own plan | |
 
 Version one (Phases 1 to 3) was done on 2026-11-17.
@@ -259,6 +259,11 @@ sync.
 - Ollama client, structured output, answer validation, one retry.
 - "Analyze" button on any flag. Answers stored with model name and
   prompt version.
+
+Implemented with an optional `analysis.model` setting. Analyze reuses a
+saved answer only while its evidence, model tag and prompt version match.
+Offline tests cover case scoping, validation, retry and storage. The
+real-case gate is pending.
 
 Gate: the owner reviews 10 real cases. Every evidence reference valid,
 and the write-up useful in at least 8 of 10.

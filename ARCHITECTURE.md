@@ -68,7 +68,7 @@ update can change them without notice.
 | `netdash/store.py` | SQLite schema, keyed writes | Built |
 | `netdash/collector.py` | Sync, per source | Built |
 | `netdash/survey.py` | Rules that raise flags, the since-last-look report, a summary per device | Built |
-| `netdash/llm/` | Local model client, case builder, answer checks | Planned |
+| `netdash/analysis.py` | Local Ollama client, case builder, answer checks | Built |
 | `netdash/web/` | Local server, JSON endpoints, the page | Built |
 
 The core (store, collector, rules, web) sees only the records in
@@ -86,7 +86,7 @@ The core (store, collector, rules, web) sees only the records in
 | `synced_hours` | hour | which hours of app usage were read | collector |
 | `seen` | last flag seen | which flags the Overview has shown, and when | web server |
 | `flags` | rule, device, subject, day | severity, title, detail, event time, stored time | rules, after every sync |
-| `analyses` | flag, prompt version | model name, answer | llm, Phase 4 |
+| `analyses` | flag sequence, model tag, prompt version | evidence snapshot, validated answer | flag analysis |
 
 `flows.flow_id` is the router's own id. Inbound flows from the
 internet name the router itself as the device; it is not in
@@ -169,14 +169,15 @@ show.
   reading.
 - The web server binds 127.0.0.1, answers only requests whose Host
   header is 127.0.0.1 or localhost, and has no login.
-- The one request that changes anything, "Sync now", must come from
-  the page's own origin and carry JSON, which another site cannot
-  make a browser send.
+- POST requests carry JSON and reject a foreign Origin. This applies
+  to Sync now, report receipts and flag analysis.
 - The page runs no inline script and loads nothing from outside
   (content security policy `default-src 'self'`). Names that come from
   the network are written as text, never as HTML.
-- The model advises. Case content is declared as data in the prompt,
-  and no model output triggers an action.
+- The model advises. With analysis enabled, one case goes to Ollama at
+  `127.0.0.1:11434`. Use an installed model with Ollama's cloud features
+  disabled. The prompt treats case content as data. Model output never
+  triggers an action.
 
 ## Known limits
 
