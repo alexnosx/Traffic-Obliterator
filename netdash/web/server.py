@@ -36,6 +36,7 @@ class App:
     def __init__(self, db, adapter, model=None):
         self.db = db
         self.adapter = adapter
+        self.model = model
         self.lease_view = adapter.capabilities == {CAP_DHCP_LEASES}
         self.last_sync = None
 
@@ -224,7 +225,8 @@ def main(argv=None) -> int:
         raise SystemExit('In config.json, "analysis" must hold a "model" string.')
     model = model.strip()
     DATA_DIR.mkdir(exist_ok=True)
-    app = App(store.open_db(DATA_DIR / adapter.database_name), adapter)
+    app = App(store.open_db(DATA_DIR / adapter.database_name), adapter,
+              analysis.Ollama(model) if model else None)
     try:
         httpd = make_server(app)
     except OSError:
