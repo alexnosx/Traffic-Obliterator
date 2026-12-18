@@ -11,7 +11,7 @@ holds the measurements this plan relies on.
 2. NetFlow is parked. The test shows it works, but it brings an
    always-on listener and about 1.2 million records a day. It gets its
    own plan after version one works.
-3. Codex reviewed draft 2 (CODEX_REVIEW.md). The table at the end says
+3. Codex reviewed draft 2 ([CODEX_REVIEW.md](docs/how-it-was-built/CODEX_REVIEW.md)). The table at the end says
    what was taken and what was not.
 
 ## The rule for what gets in
@@ -56,7 +56,7 @@ Destinations (who each device talked to) are not in version one.
 | 1. Collector and database | History on the PC | Done, gate closed 2026-11-17 | None |
 | 2. Dashboard page | The page | Done, gate passed 2026-11-17 | None |
 | 3. Report and summaries | Flags, report, summaries | Done, gate passed 2026-11-17 | None |
-| 4. Model analysis | Written breakdown of flags | 2 sessions | Owner reviews 10 cases |
+| 4. Model analysis | Written breakdown of flags | Implemented, offline tests | Owner reviews 10 cases |
 | Later | NetFlow destinations, hostnames, blocking, second router | Each its own plan | |
 
 Version one (Phases 1 to 3) was done on 2026-11-17.
@@ -112,7 +112,7 @@ Gate status, 2026-11-16:
 | 4 | Pass, closed by the owner, 2026-11-17, on the all-device 1W comparison: page 95.6 GB, database plus the hour in progress 92.5 GB, 3.3 percent lower, not explained. The per-device 24 hour check as written cannot be measured: the Activity page's 1D window starts mid-hour and the router counts such a window unevenly (12.3 GB from 14:21, 18.1 GB from 14:00). Stored hours match the router API exactly |
 | 5 | Pass. 915 stored, 915 on the router |
 
-Codex gate review (PHASE_1_GATE_REVIEW.md), what was taken:
+Codex gate review ([PHASE_1_GATE_REVIEW.md](docs/how-it-was-built/PHASE_1_GATE_REVIEW.md)), what was taken:
 
 | # | Finding | Taken | How |
 |---|---|---|---|
@@ -145,7 +145,7 @@ Gate status, 2026-11-16:
 | Page load | Pass. 25 ms to load, data on screen at 40 ms, with 8,557 usage rows and 4,363 flows stored |
 | Failed sync visible | Pass, by test, and seen on the page against a fake router whose flow source fails. Since the Codex gate review this includes a Sync now request that does not complete |
 
-Codex gate review (PHASE_2_GATE_REVIEW.md), what was taken:
+Codex gate review ([PHASE_2_GATE_REVIEW.md](docs/how-it-was-built/PHASE_2_GATE_REVIEW.md)), what was taken:
 
 | # | Finding | Taken | How |
 |---|---|---|---|
@@ -163,7 +163,7 @@ Codex re-review of `ca718a0`, both taken:
 | 1 | A failed Sync now error is lost if the reload fails too | The error is shown before the page reloads |
 | 2 | Empty or partial rankings imply a full quiet period | "No traffic in the N of 24 hours with data", and "Ranked from N of 24 hours with data" under a partial ranking |
 
-Codex review of `ca718a0..9362815` (REVIEW_9362815.md):
+Codex review of `ca718a0..9362815` ([REVIEW_9362815.md](docs/how-it-was-built/REVIEW_9362815.md)):
 
 | # | Finding | Taken | How |
 |---|---|---|---|
@@ -220,7 +220,7 @@ Gate status, 2026-11-17:
 | Seeded database | Pass, 27 tests in `tests/test_survey.py`, and seen on the page against the same data. Codex's extra seeds (partial baseline days, a first use found later) are now tests and pass. Upgrade and backfill seeds from the re-review: not taken, see below |
 | Gap of 48 hours | Pass, 2026-11-17, simulated against the real router on a copy of the real database. The last 48 hours were erased and every last sync and the last look moved back 48 hours. One sync (16 s) read all 48 hours again: 3,360 usage rows, identical per hour, and all 1,581 blocked flows. The report counted from the last look. The real data has no flags yet, so flags in the report are proven by the seeded tests |
 
-Codex gate review (PHASE_3_GATE_REVIEW.md), all taken in their
+Codex gate review ([PHASE_3_GATE_REVIEW.md](docs/how-it-was-built/PHASE_3_GATE_REVIEW.md)), all taken in their
 simplest form:
 
 | # | Finding | How |
@@ -236,7 +236,7 @@ simplest form:
 Not taken: the new application rule's learning week counts 168 hours,
 one hour off a calendar week on the days the clocks change.
 
-Codex re-review of `2b39abd` (PHASE_3_RE_REVIEW.md):
+Codex re-review of `2b39abd` ([PHASE_3_RE_REVIEW.md](docs/how-it-was-built/PHASE_3_RE_REVIEW.md)):
 
 | # | Finding | Decision |
 |---|---|---|
@@ -259,6 +259,11 @@ sync.
 - Ollama client, structured output, answer validation, one retry.
 - "Analyze" button on any flag. Answers stored with model name and
   prompt version.
+
+Implemented with an optional `analysis.model` setting. Analyze reuses a
+saved answer only while its evidence, model tag and prompt version match.
+Offline tests cover case scoping, validation, retry and storage. The
+real-case gate is pending.
 
 Gate: the owner reviews 10 real cases. Every evidence reference valid,
 and the write-up useful in at least 8 of 10.

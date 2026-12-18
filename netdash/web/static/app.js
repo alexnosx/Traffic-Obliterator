@@ -170,14 +170,54 @@ const deviceLink = (mac, name) => el("a", { href: "#/device/" + encodeURICompone
 
 // ---- flags ----
 const SEVERITY = { high: "High", medium: "Medium", low: "Low" };
-function flagList(flags) {
+function analysisResult(result) {
+  const answer = result.answer;
+  const list = (title, items) => items.length && el("div", null,
+    el("strong", null, title), el("ul", null, items.map((item) => el("li", null, item))));
+  const cited = (items) => items.map((item) => [item.text,
+    el("small", null, "Evidence: " + item.evidence.join(", "))]);
+  return [el("p", null, answer.summary),
+    list("Observations", cited(answer.observations)),
+    list("Possible explanations", cited(answer.possible_explanations)),
+    list("Unknowns", answer.unknowns), list("What to check", answer.next_checks),
+    el("details", null, el("summary", null, "Case evidence"),
+      el("pre", null, JSON.stringify(result.evidence, null, 2))),
+    el("small", null, result.model + ", prompt version " + result.prompt_version)];
+}
+
+function flagAnalysis(flagId) {
+  const button = el("button", { type: "button" }, "Analyze");
+  const status = el("small", { role: "status" });
+  const output = el("div");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    status.textContent = "Analyzing with local Ollama…";
+    try {
+      const reply = await fetch("/api/analyze", { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ flag_id: flagId }) });
+      const result = await reply.json();
+      if (!reply.ok) throw new Error(result.error || "Flag analysis failed.");
+      output.replaceChildren(...analysisResult(result));
+      status.textContent = "Analysis ready.";
+      button.hidden = true;
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return el("div", { class: "flag-analysis" }, button, status, output);
+}
+
+function flagList(flags, analysisModel) {
   return el("ul", { class: "flags" }, flags.map((f) => el("li", null,
     el("span", { class: "sev " + f.severity }, el("i", { class: "dot" }), SEVERITY[f.severity] || f.severity),
     el("div", null,
       el("b", null, f.title),
       // An upload spike is about a whole day, already named in its title.
       el("small", null, [f.detail, f.rule !== "upload_spike" && stamp(f.event_ms)].filter(Boolean).join(". "),
-         f.device ? [" ", deviceLink(f.mac, "Open device")] : null)))));
+         f.device ? [" ", deviceLink(f.mac, "Open device")] : null),
+      analysisModel && flagAnalysis(f.flag_id)))));
 }
 // The report the Overview shows is marked seen only once it is on
 // screen: in a visible tab, painted, and not replaced by another view.
@@ -202,7 +242,7 @@ async function markSeen(receipt, token) {
 
 function sinceCard(r) {
   return card(r.since_ms === null ? "First report" : "Since you last looked, " + stamp(r.since_ms),
-    r.new.length ? flagList(r.new) : el("p", { class: "empty" }, "Nothing new."),
+    r.new.length ? flagList(r.new, r.analysis_model) : el("p", { class: "empty" }, "Nothing new."),
     el("p", { class: "sub" }, el("a", { href: "#/report" }, "All flags and a summary per device")));
 }
 
@@ -237,7 +277,7 @@ async function report() {
     el("h2", null, "Report"),
     el("p", { class: "sub" }, "New applications and upload spikes are flagged only after a device has 7 full days of history."),
     card("Flags, last 7 days",
-      r.recent.length ? flagList(r.recent) : el("p", { class: "empty" }, "No flags in the last 7 days.")),
+      r.recent.length ? flagList(r.recent, r.analysis_model) : el("p", { class: "empty" }, "No flags in the last 7 days.")),
     card("Devices, last 24 hours",
       partial && el("p", { class: "sub" }, "Based on " + partial.replace("from ", "") + "."),
       r.summaries.length

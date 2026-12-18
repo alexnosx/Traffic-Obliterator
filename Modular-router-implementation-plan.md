@@ -43,7 +43,4 @@ Use the host name that matches the router's certificate. For a locally issued ce
 
 Check the router's operating mode, local read permissions, and authenticated `ubus` access over the LAN. Verify the client inventory and WAN byte counters against LuCI. Check whether `nlbwmon` and firewall logging already provide per-device usage and blocked events. Implement only the sources verified on the unit. Treat port-based protocol labels separately from application usage. Validate the adapter on a supported OpenWrt release before routine use, since the [23.05 series has reached end of support](https://lists.openwrt.org/pipermail/openwrt-announce/2025-August/000070.html).
 
-A successful lease read replaces the previous snapshot. Label leases as
-address assignments and keep presence, app usage and blocked-flow panels
-out of this view. Revisit those views once the router supplies suitable
-evidence.
+Before offering the dashboard on that household’s data, reconcile departures only after a successful full client snapshot. Treat devices first seen during the first 7 days as part of the baseline, so the first snapshot does not flag every absent device as new. Label local discovery times as first observed by the dashboard. Hide panels and summaries whose inputs are unavailable. Confirm the Python prerequisite before sharing the Windows launcher.

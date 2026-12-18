@@ -1,19 +1,63 @@
-# Home Network Dashboard
+# Traffic Obliterator
 
-A local dashboard for your home network. It runs on your own computer,
-reads from your router, and keeps its data in a local database. Nothing
+[![tests](https://github.com/alexnosx/Traffic-Obliterator/actions/workflows/tests.yml/badge.svg)](https://github.com/alexnosx/Traffic-Obliterator/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+A local dashboard for your home network. It reads from your router, keeps
+its history in a local database, and tells you in plain words what
+changed since you last looked. It runs on your own computer, and nothing
 is sent anywhere else.
 
-Status: connection test, collector, dashboard page, flags and report.
+![Overview: what changed since you last looked](docs/overview.png)
+
+Screenshots show an invented household, not real data.
+
+## What it shows
+
+- **Devices:** everything the router knows, online or not.
+- **Applications per device, per hour,** as the router recognises them,
+  with download and upload.
+- **Blocked traffic:** what the router's firewall stopped. The router's
+  own built-in rules are counted as routine and kept out of the way.
+- **Flags**, raised after every sync:
+  - a new device on the network;
+  - a device using an application for the first time, once the device
+    has 7 days of history (from 1 MB in an hour, so a page or an ad
+    touching an app's servers does not count);
+  - a day's upload at least 3 times the device's usual, at least 100 MB
+    above it, and at least 5% of that day's download;
+  - a device blocked by a rule you created.
+- **A report** of the flags since you last looked, and a one line
+  summary per device for the last 24 hours.
+- **Optional explanations** of a flag by a local AI model, through
+  [Ollama](https://ollama.com). The case never leaves your computer.
+
+![Report: flags and a summary per device](docs/report.png)
+
+## What it needs
+
+- A Ubiquiti UniFi console running the UniFi Network application, and an
+  API key for it. Tested on a UniFi Dream Router 7 with Network 11.0.99.
+  Other UniFi consoles probably work but have not been tried.
+- Python 3.11 or newer (tested on 3.11 and 3.13). No other packages.
+- Optional: Ollama with a local model, for the explanations.
 
 ## Setup
 
-1. Install Python 3.8 or newer. No extra packages are needed.
-2. Open `config.json` and fill in your router details. If the file is
-   missing, copy `config.example.json` to `config.json`.
-3. Double-click `Test Router Connection.bat`.
-4. Double-click `Open Dashboard.bat`. It reads the router, then opens
-   the page in your browser. Close its window to stop it.
+1. Create an API key in the UniFi Network application, under
+   Integrations. The dashboard only reads; a key for a view-only account
+   should be enough, but that has not been tested yet.
+2. Copy `config.example.json` to `config.json`. Set `host` to your
+   router's address and paste the key into `api_key`.
+3. Test the connection, then open the dashboard:
+   - **Windows:** double-click `Test Router Connection.bat`, then
+     `Open Dashboard.bat`.
+   - **macOS and Linux:** from this folder, run
+     `python3 -m netdash.probe`, then `python3 -m netdash.web.server`.
+
+The dashboard syncs with the router, then opens at
+`http://127.0.0.1:8377/` in your browser. Close its window, or stop the
+command, to stop it.
 
 `config.json` holds your router key and `data/` holds your network
 history. Both are listed in `.gitignore`. Do not share either one.
@@ -52,6 +96,7 @@ other data sources.
     netdash/collector.py        one sync run: python -m netdash.collector
     netdash/store.py            the local database, data/netdash.db
     netdash/survey.py           rules that raise flags, the report, summaries
+    netdash/analysis.py         evidence for one flag and local model analysis
     netdash/web/server.py       the local page, http://127.0.0.1:8377/
     netdash/web/queries.py      what the page shows, read from the database
     netdash/web/static/         the page itself
@@ -60,7 +105,7 @@ other data sources.
 
 ## Supporting another router
 
-The core only sees the normalized records in `adapters/base.py`
+The core only sees the normalized records in `netdash/adapters/base.py`
 (Device, Flow, AppUsage). To add a router family:
 
 1. Create `netdash/adapters/<family>.py` with a `RouterAdapter` subclass.

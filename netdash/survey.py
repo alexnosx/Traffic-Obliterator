@@ -179,9 +179,9 @@ def _flags(db, where: str, args: list) -> list:
     columns = ("rule", "mac", "subject", "day", "severity", "title", "detail",
                "event_ms", "stored_ms")
     names = _names(db)
-    rows = db.execute("SELECT %s FROM flags WHERE %s ORDER BY %s, event_ms DESC"
+    rows = db.execute("SELECT %s, rowid FROM flags WHERE %s ORDER BY %s, event_ms DESC"
                       % (", ".join(columns), where, SEVERITY_ORDER), args)
-    return [dict(zip(columns, row), device=names.get(row[1])) for row in rows]
+    return [dict(zip(columns, row), device=names.get(row[1]), flag_id=row[-1]) for row in rows]
 
 
 def mark_seen(db, receipt: int, shown_ms: int) -> None:

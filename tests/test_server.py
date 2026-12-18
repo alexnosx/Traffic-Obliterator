@@ -5,10 +5,12 @@ import io
 import json
 import threading
 import unittest
+from unittest.mock import Mock
 
-from netdash import store
+from netdash import analysis, store
 from netdash.adapters.base import Device
 from netdash.web import server
+from tests.test_analysis import answer
 from tests.test_collector import FakeAdapter
 
 
@@ -147,6 +149,46 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(response.status, 200)
         _, again = self.request("GET", "/api/report")
         self.assertEqual((again["new"], again["since_ms"] is not None), ([], True))
+
+    def test_the_flag_returned_by_report_can_be_analyzed(self):
+        self.post_sync()
+        self.adapter.get_devices = lambda: [Device(mac="aa:aa", name="TV"),
+                                            Device(mac="aa:bb", name="Watch")]
+        self.post_sync()
+        client = analysis.Ollama("local:latest")
+        client._request = Mock(side_effect=[{"model_info": {"general.architecture": "test"}},
+                                          {"message": {"content": json.dumps(answer("device"))}}])
+        self.app.model = client
+        _, report = self.request("GET", "/api/report")
+        self.assertEqual(report["analysis_model"], "local:latest")
+        flag_id = report["new"][0]["flag_id"]
+        body = json.dumps({"flag_id": flag_id})
+        headers = {"Content-Type": "application/json"}
+        foreign = dict(headers, Origin="http://evil.example")
+        response, _ = self.request("POST", "/api/analyze", foreign, body)
+        self.assertEqual(response.status, 403)
+        client._request.assert_not_called()
+
+        response, result = self.request("POST", "/api/analyze", headers, body)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(result["evidence"]["device"]["name"], "Watch")
+        self.assertEqual(result["answer"], answer("device"))
+        self.assertEqual(result["prompt_version"], analysis.PROMPT_VERSION)
+        path, payload = client._request.call_args.args
+        self.assertEqual(path, "/api/chat")
+        self.assertFalse(payload["stream"])
+        self.assertEqual(json.loads(payload["messages"][1]["content"]), result["evidence"])
+
+        response, again = self.request("POST", "/api/analyze", headers, body)
+        self.assertEqual((response.status, again), (200, result))
+        self.assertEqual(client._request.call_count, 2)
+
+    def test_analyze_refuses_invalid_flags_and_a_disabled_model(self):
+        headers = {"Content-Type": "application/json"}
+        response, body = self.request("POST", "/api/analyze", headers, '{"flag_id": true}')
+        self.assertEqual((response.status, body["error"]), (400, "Invalid flag ID."))
+        response, _ = self.request("POST", "/api/analyze", headers, '{"flag_id": 1}')
+        self.assertEqual(response.status, 503)
 
     def test_a_receipt_the_server_never_issued_is_refused(self):
         _, report = self.request("GET", "/api/report")
