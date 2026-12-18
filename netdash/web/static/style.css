@@ -52,8 +52,9 @@ header {
   border-bottom: 1px solid var(--border);
 }
 h1 { margin: 0; font-size: 17px; }
-nav { display: flex; gap: 4px; flex: 1; }
+nav { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
 nav a {
+  white-space: nowrap;
   padding: 6px 12px;
   border-radius: 6px;
   text-decoration: none;
@@ -131,6 +132,8 @@ svg .hit:hover { fill: var(--border); }
 .seg { height: 10px; border-radius: 0 4px 4px 0; min-width: 1px; }
 .bars .amount { font-variant-numeric: tabular-nums; color: var(--ink-2); text-align: right; white-space: nowrap; }
 
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
 /* tables */
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
@@ -140,7 +143,8 @@ tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td small { display: block; color: var(--muted); }
 button.copy { margin-left: 6px; padding: 2px; border: 0; background: none; color: var(--muted); vertical-align: middle; }
-button.copy svg { display: block; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+a.lookup { display: inline-block; margin-left: 6px; padding: 2px; color: var(--muted); vertical-align: middle; }
+button.copy svg, a.lookup svg { display: block; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
 td.wrap { overflow-wrap: anywhere; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
 .dot.on { background: var(--good); }
@@ -174,4 +178,5 @@ ul.summaries li { padding: 8px 0; border-bottom: 1px solid var(--grid); }
   white-space: nowrap;
 }
 #tip b { display: block; font-weight: 600; }
-[data-inventory="dhcp-leases"] nav { display: none; }
+details.card > summary { cursor: pointer; }
+details.card[open] > summary { margin-bottom: 12px; }

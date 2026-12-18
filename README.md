@@ -68,25 +68,35 @@ history. Both are listed in `.gitignore`. Do not share either one.
   your home to the internet, because that is where the relevant traffic
   passes. Reading from more routers, access points or repeaters on the
   same network is not supported.
-- **No destinations.** The UniFi Dream Router logs blocked connections
-  only, so the dashboard cannot say which sites a device visited.
+- **No destinations on UniFi.** The UniFi Dream Router logs blocked
+  connections only, so the dashboard cannot say which sites a device
+  visited. On OpenWrt they can be
+  [recorded](#recording-destinations-with-softflowd), as addresses without
+  site names.
 - **It only collects while it is open.** Nothing runs in the background.
   The router keeps hourly application data for about 7 days and blocked
   traffic for about 2 weeks, so open it at least weekly to avoid gaps.
 - **The router API it uses is undocumented.** A UniFi update can change
   it without notice.
 - **This computer only.** The page answers only on this computer, and
-  there is no login.
+  there is no login. While you record destinations on OpenWrt, the app also
+  receives data from the router's address on UDP port 2055. It never
+  answers.
 
 ## Privacy and security
 
-- Every request to the router is a read. Nothing changes router
-  settings.
+- Every request to the router is a read, and nothing changes router
+  settings. The one exception is on OpenWrt: the recording button starts
+  and stops `softflowd`, if you installed it.
 - The key is only ever sent to the configured router address, over
   https, and never through a redirect. The router's own certificate is
   not checked by default, because UniFi consoles ship with a self-signed
   one.
 - The page loads nothing from the internet and runs no outside scripts.
+- On OpenWrt, the question mark next to a remote address opens
+  [ipinfo.io](https://ipinfo.io) in a new browser tab. That site then sees
+  the address you looked up and your own public address. Nothing is sent
+  until you click.
 
 Details are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -165,12 +175,124 @@ router account with few rights over `root`. `.claude/settings.json` tells
 Claude Code's file tools not to open the default folder, but that does not
 stop a script or cover another path.
 
+The dashboard has four tabs: **Traffic per device**, **Current
+connections**, **Destinations** and **DHCP leases**.
+
+To give devices your own names, add `"names"` to `config.json`, next to
+`"router"`, and restart the dashboard. The names are shown in every tab.
+
+```json
+"names": {
+  "02:00:00:00:00:01": "Desktop",
+  "192.168.1.20": "Printer"
+}
+```
+
+Use the MAC address where you can, because an IP address can move to another
+device.
+
 The app stores the leases locally in `data/netdash-openwrt.db`. Leases are
 address assignments and can persist after disconnect. WAN bytes are probe
 diagnostics. Traffic per device is the router's running total for its
 current counting period, split by port-based type such as HTTPS or DNS. A
-new read replaces the last one. Application usage, blocked flows and rule
-flags require other data sources.
+new read replaces the last one.
+
+**Current connections** lists what each device had open to the internet at
+the last sync: the remote address, the port, and the data so far in both
+directions together. A new read replaces the last one, so connections that
+open and close between syncs are never shown and no history is kept.
+Connections started from the internet are not listed.
+
+**Destinations** lists, for each device, the internet addresses it exchanged
+data with while you were recording, with upload and download apart. It is
+the only tab that keeps a history: hourly totals, deleted after 30 days, or
+sooner with **Delete all recorded destinations**.
+
+Application usage, blocked flows and rule flags require other data sources.
+
+### Recording destinations with softflowd
+
+The **Destinations** tab shows which internet addresses each device sends
+data to. It needs the `softflowd` exporter on the router, which sends
+NetFlow (IPFIX) records to this computer. You install and configure it
+yourself. After that, the app starts it when you press **Start recording**
+and stops it when you press **Stop recording**. It changes nothing else on
+the router. These steps are for OpenWrt 23.05.
+
+In the commands below, replace `ROUTER_ADDRESS` with the router's LAN
+address and `PC_ADDRESS` with this computer's. Reserve the computer's
+address in LuCI first, so that it does not change.
+
+1. Connect to the router with `ssh root@ROUTER_ADDRESS` and install the
+   exporter:
+
+   ```sh
+   opkg update
+   opkg install softflowd
+   ```
+
+2. Configure it in the same session:
+
+   ```sh
+   uci set softflowd.@softflowd[0].enabled='1'
+   uci set softflowd.@softflowd[0].interface='br-lan'
+   uci set softflowd.@softflowd[0].host_port='PC_ADDRESS:2055'
+   uci set softflowd.@softflowd[0].export_version='10'
+   uci set softflowd.@softflowd[0].sampling_rate='1'
+   uci set softflowd.@softflowd[0].tracking_level='ether'
+   uci set softflowd.@softflowd[0].timeout='maxlife=60'
+   uci set softflowd.@softflowd[0].filter='not udp port 2055'
+   uci commit softflowd
+   /etc/init.d/softflowd disable
+   /etc/init.d/softflowd stop
+   ```
+
+   `enabled` only allows it to run. The last two commands stop it and keep
+   it from starting with the router. `sampling_rate` 1 counts every packet,
+   where the default counts 1 in 100. `ether` adds the MAC addresses the app
+   needs to recognize devices. `maxlife=60` reports long connections about
+   every minute.
+
+3. On Windows, open PowerShell **as administrator** and let the router's
+   records through the firewall, on private networks only:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Traffic Obliterator NetFlow" -Direction Inbound -Protocol UDP -LocalPort 2055 -RemoteAddress ROUTER_ADDRESS -Action Allow -Profile Private
+   ```
+
+   If Windows also asks whether to allow Python, allow it on **private
+   networks only**. Do not choose **Cancel**: Windows then adds rules that
+   block Python, and a block rule overrides the rule above. Allowing it lets
+   any program run by that Python receive data from your home network.
+
+   If the page keeps waiting for data while `softflowd` is running, list the
+   rules that block Python, also as administrator:
+
+   ```powershell
+   $blocked = Get-NetFirewallApplicationFilter | Where-Object Program -like '*\python*.exe' | Get-NetFirewallRule | Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }
+   $blocked | Format-Table DisplayName, Profile, Enabled
+   ```
+
+   If they are there because of that prompt, remove them with
+   `$blocked | Remove-NetFirewallRule`, then start recording again and allow
+   Python if Windows asks.
+
+   To remove the rule for port 2055 later, run
+   `Remove-NetFirewallRule -DisplayName "Traffic Obliterator NetFlow"`.
+
+4. In LuCI, under **Network > Firewall**, turn off software and hardware flow
+   offloading, then restart the router. With offloading on, `softflowd` can
+   miss large transfers. Turning it off can slow down a very fast connection.
+
+To record, press **Start recording** in the **Destinations** tab. The first
+data can take a minute or two. When you are done, press **Stop recording**
+before you close the dashboard window. Closing the window can end the app
+before it stops `softflowd`, which then keeps running. The tab shows this
+after the next sync, with a button to stop it.
+
+The router account must be allowed to start and stop services in LuCI. If it
+is not, the tab says so, and you can start and stop `softflowd` in LuCI under
+**System > Startup**. The records travel over your home network unencrypted.
 
 ## Layout
 
@@ -185,13 +307,14 @@ flags require other data sources.
     netdash/web/queries.py      what the page shows, read from the database
     netdash/web/static/         the page itself
     netdash/config.py           config loading
+    netdash/netflow.py          records destinations from OpenWrt's softflowd
     netdash/saved_login.py      the OpenWrt login, if you let the app save it
     tests/                      python -m unittest discover -s tests -t .
 
 ## Supporting another router
 
 The core only sees the normalized records in `netdash/adapters/base.py`
-(Device, DhcpLease, DeviceTraffic, Flow, AppUsage). To add a router family:
+(Device, DhcpLease, DeviceTraffic, Connection, Flow, AppUsage). To add a router family:
 
 1. Create `netdash/adapters/<family>.py` with a `RouterAdapter` subclass.
 2. In its `__init__`, check its own settings from the `router` section of

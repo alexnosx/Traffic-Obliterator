@@ -5,6 +5,7 @@ last 7 days of closed hours; "day" is the last 24 of them.
 routine noise, so the page can fold them away."""
 from __future__ import annotations
 
+import ipaddress
 from typing import Optional
 
 from .. import store
@@ -12,6 +13,7 @@ from .. import store
 HOUR = 3600 * 1000
 DAY = 24 * HOUR
 WEEK = 7 * DAY
+PRIVATE_IPV4 = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 
 
 def _top(now_ms: int) -> int:
@@ -176,15 +178,57 @@ def blocked(db, now_ms: int, routine=frozenset()) -> dict:
             "other_total": sum(p["flows"] for p in policies if not p["routine"])}
 
 
-def device_traffic(db):
+def _owners(db) -> dict:
+    """The MAC addresses each IP address belongs to. A lease is newer than
+    the traffic totals of a whole period, but may not name its device."""
+    owners = {}
+    for ip, mac in db.execute("SELECT DISTINCT ip, lower(mac) FROM device_traffic"):
+        owners.setdefault(ip, set()).update({mac} - {""})
+    for ip, mac in db.execute("SELECT ip, lower(mac) FROM dhcp_leases"):
+        owners[ip] = {mac} if mac else owners.get(ip, set())
+    return owners
+
+
+def _device(owners, ip) -> str:
+    """The MAC address behind an IP address, or the IP address itself if
+    none is known or several devices have used it."""
+    macs = owners.get(ip, ())
+    return next(iter(macs)) if len(macs) == 1 else ip
+
+
+def _labels(owners, labels) -> dict:
+    """The names from config.json, with those given by IP address also
+    under the MAC address. A name for the MAC address itself wins."""
+    return dict({_device(owners, address): name for address, name in labels.items()}, **labels)
+
+
+def _names(db, owners, labels) -> dict:
+    """Device names by MAC address, or by IP address where no MAC address
+    is known. Names from config.json go before the router's host names."""
+    names = {}
+    for ip, hostname in db.execute("SELECT ip, hostname FROM dhcp_leases"):
+        device = _device(owners, ip)
+        names[device] = hostname or names.get(device, "")
+    return dict(names, **_labels(owners, labels))
+
+
+def dhcp_leases(db, labels) -> dict:
+    snapshot, owners = store.dhcp_lease_snapshot(db), _owners(db)
+    labels = _labels(owners, labels)
+    for lease in snapshot["leases"]:
+        lease["hostname"] = (labels.get(_device(owners, lease["ip"])) or labels.get(lease["ip"])
+                             or lease["hostname"])
+    return snapshot
+
+
+def device_traffic(db, labels={}):
     """Totals of the router's current counting period, busiest device
     first. Traffic without a known device is listed by its address."""
-    names = dict(db.execute("SELECT lower(mac), hostname FROM dhcp_leases "
-                            "WHERE mac != '' AND hostname != ''"))
+    names = _names(db, _owners(db), labels)
     found, period_start = {}, ""
     for mac, ip, service, up, down, period_start in db.execute(
             "SELECT mac, ip, service, bytes_up, bytes_down, period_start FROM device_traffic"):
-        device = found.setdefault(mac or ip, {"mac": mac, "name": names.get(mac, ""),
+        device = found.setdefault(mac or ip, {"mac": mac, "name": names.get(mac or ip, ""),
                                               "ips": set(), "down": 0, "up": 0, "types": {}})
         device["ips"].add(ip)
         kind = device["types"].setdefault(service, {"type": service, "down": 0, "up": 0})
@@ -199,3 +243,68 @@ def device_traffic(db):
         device["types"] = busiest(device["types"].values())
     return {"last_good_ms": store.last_good(db, "device_traffic"), "period_start": period_start,
             "devices": busiest(found.values())}
+
+
+def destinations(db, labels={}, limit: int = 200) -> dict:
+    """Recorded traffic to the internet per device, remote address and
+    port, largest upload first, and the times it was recorded."""
+    names, devices = _names(db, _owners(db), labels), {}
+    for mac, remote_ip, protocol, port, up, down in db.execute(
+        "SELECT device, remote_ip, protocol, port, SUM(bytes_up), SUM(bytes_down) "
+        "FROM destinations GROUP BY device, remote_ip, protocol, port "
+        "ORDER BY SUM(bytes_up) DESC, SUM(bytes_down) DESC"):
+        device = devices.setdefault(mac, {"device": names.get(mac) or mac, "up": 0, "down": 0,
+                                          "total": 0, "destinations": []})
+        device["up"] += up
+        device["down"] += down
+        device["total"] += 1
+        if device["total"] <= limit:
+            device["destinations"].append({"remote_ip": remote_ip, "protocol": protocol,
+                                           "port": port or None, "up": up, "down": down})
+    return {"devices": sorted(devices.values(), key=lambda d: (-d["up"], -d["down"])),
+            "recordings": [{"started_ms": start, "ended_ms": end} for start, end in db.execute(
+                "SELECT started_ms, ended_ms FROM recordings ORDER BY started_ms DESC")]}
+
+
+def connections(db, labels={}):
+    """Connections from a device to the internet at the last read, added up
+    per device, remote address and port. Most data first. Data is None
+    where the router counted nothing."""
+    owners = _owners(db)
+    names = _names(db, owners, labels)
+    homes = {ipaddress.ip_network("fc00::/7")}  # private IPv6, and the networks in use here
+    for ip in owners:
+        address = ipaddress.ip_interface(ip)
+        if address.version == 6:
+            # An address has the network of its first 64 bits, a leased prefix its own.
+            homes.add(address.network if "/" in ip else ipaddress.ip_network((address.ip, 64), strict=False))
+
+    def at_home(ip):
+        address = ipaddress.ip_address(ip)
+        return ip in owners or any(address in network for network in
+                                   (PRIVATE_IPV4 if address.version == 4 else homes))
+
+    def on_the_internet(ip):
+        address = ipaddress.ip_address(ip)
+        return not (at_home(ip) or address.is_multicast or address.is_link_local
+                    or address.is_loopback or address.is_unspecified or address.is_reserved)
+
+    found = {}
+    for ip, remote_ip, protocol, port, size in db.execute(
+            "SELECT ip, remote_ip, protocol, port, bytes_total FROM connections"):
+        if not at_home(ip) or not on_the_internet(remote_ip):
+            continue
+        device = _device(owners, ip)
+        group = found.setdefault(device, {
+            "device": names.get(device) or device, "bytes": None, "connections": {}})
+        row = group["connections"].setdefault((remote_ip, protocol, port), {
+            "remote_ip": remote_ip, "protocol": protocol, "port": port, "bytes": None})
+        if size is not None:
+            for total in (group, row):
+                total["bytes"] = (total["bytes"] or 0) + size
+
+    def most_data(rows):
+        return sorted(rows, key=lambda row: -(row["bytes"] or 0))
+    for group in found.values():
+        group["connections"] = most_data(group["connections"].values())
+    return {"last_good_ms": store.last_good(db, "connections"), "devices": most_data(found.values())}

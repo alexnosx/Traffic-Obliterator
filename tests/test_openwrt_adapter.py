@@ -8,7 +8,8 @@ from urllib.parse import parse_qs
 
 from netdash import collector, store
 from netdash.adapters import load_adapter
-from netdash.web.server import App, make_server
+from netdash.adapters.base import RouterError
+from netdash.web.server import App, make_server, read_names
 from tests.test_openwrt_probe import SESSION, raw_reply, reply
 from tests.test_saved_login import CONFIG, LOGIN, isolate
 
@@ -23,6 +24,12 @@ TRAFFIC = {"columns": COLUMNS, "data": [
     [4, "02:00:00:00:00:02", "192.0.2.4", "DNS", 1, 50, 1, 60, 1],
     [4, "00:00:00:00:00:00", "192.0.2.8", "DNS", 1, 5, 1, 6, 1],
     [4, "00:00:00:00:00:00", "192.0.2.9", "DNS", 1, 1, 1, 2, 1]]}
+NO_CONNECTIONS = [0, {"result": []}]
+
+
+def opened(src, dst, dport="443", size="100", layer4="TCP"):
+    return {"layer3": "IPV4", "layer4": layer4, "src": src, "dst": dst, "sport": "50000",
+            "dport": dport, "bytes": size, "packets": "1"}
 
 
 class OpenWrtAdapterTest(unittest.TestCase):
@@ -36,10 +43,12 @@ class OpenWrtAdapterTest(unittest.TestCase):
         self.app = App(self.db, adapter)
         self.connection.reset_mock()
 
-    def sync(self, lease_response, now, traffic=NO_TRAFFIC, traffic_status=200):
+    def sync(self, lease_response, now, traffic=NO_TRAFFIC, traffic_status=200,
+             connections=NO_CONNECTIONS):
         self.connection.getresponse = Mock(side_effect=[
             reply(LOGIN), reply(lease_response),
             reply(LOGIN), raw_reply(PERIODS), raw_reply(traffic, traffic_status),
+            reply(LOGIN), reply(connections),
         ])
         return collector.sync(self.app.adapter, self.db, now)
 
@@ -47,7 +56,7 @@ class OpenWrtAdapterTest(unittest.TestCase):
         response = [0, {"dhcp_leases": [
             {"hostname": "Fixture PC", "ipaddr": "192.0.2.3", "macaddr": "02:00:00:00:00:01"},
         ], "dhcp6_leases": [{"ip6addr": "2001:db8::2"}]}]
-        self.assertEqual(set(self.sync(response, 1000)), {"dhcp_leases", "device_traffic"})
+        self.assertEqual(set(self.sync(response, 1000)), {"dhcp_leases", "device_traffic", "connections"})
         snapshot = self.app.get("/api/dhcp-leases", {})
         self.assertEqual(snapshot["last_good_ms"], 1000)
         self.assertEqual([item["ip"] for item in snapshot["leases"]], ["192.0.2.3", "2001:db8::2"])
@@ -136,6 +145,146 @@ class OpenWrtAdapterTest(unittest.TestCase):
         self.sync(NO_LEASES, 3000)
         self.assertEqual(self.app.get("/api/device-traffic", {}),
                          {"last_good_ms": 3000, "period_start": "", "devices": []})
+
+    def connect(self, *rows, now=1000):
+        leases = [0, {"dhcp_leases": [{"hostname": "Fixture PC", "ipaddr": "192.0.2.3",
+                                       "macaddr": "02:00:00:00:00:01"}], "dhcp6_leases": []}]
+        report = self.sync(leases, now, TRAFFIC, connections=[0, {"result": list(rows)}])
+        self.assertTrue(report["connections"]["ok"], report["connections"])
+        return [(d["device"], c["remote_ip"], c["protocol"], c["port"], c["bytes"])
+                for d in self.app.get("/api/connections", {})["devices"] for c in d["connections"]]
+
+    def test_connections_are_added_up_per_device_address_and_port(self):
+        self.assertEqual(self.connect(
+            opened("192.0.2.3", "203.0.113.7", size="100"),
+            opened("192.0.2.3", "203.0.113.7", size=50),
+            opened("192.0.2.3", "203.0.113.7", dport="993", size="0"),
+            # The same device over IPv6, in the long form the router uses.
+            opened("2001:0db8:0000:0000:0000:0000:0000:0003", "2001:db8:ffff::9", "443", "900", "UDP"),
+            opened("192.0.2.4", "203.0.113.7", size="20"),
+            opened("192.0.2.8", "203.0.113.8", size="10"),
+        ), [("Fixture PC", "2001:db8:ffff::9", "UDP", 443, 900),
+            ("Fixture PC", "203.0.113.7", "TCP", 443, 150),
+            ("Fixture PC", "203.0.113.7", "TCP", 993, None),
+            ("02:00:00:00:00:02", "203.0.113.7", "TCP", 443, 20),
+            ("192.0.2.8", "203.0.113.8", "TCP", 443, 10)])
+        self.assertEqual([d["bytes"] for d in self.app.get("/api/connections", {})["devices"]], [1050, 20, 10])
+
+    def test_a_device_the_router_has_not_listed_yet_is_shown_by_its_address(self):
+        self.assertEqual([row[0] for row in self.connect(
+            opened("192.168.7.9", "203.0.113.7", size="2"),
+            opened("2001:db8::abcd", "2001:db8:ffff::9", size="1"))], ["192.168.7.9", "2001:db8::abcd"])
+
+    def test_only_connections_from_a_device_to_the_internet_are_shown(self):
+        self.assertEqual(self.connect(
+            opened("192.0.2.3", "192.0.2.4"), opened("192.0.2.3", "192.168.1.1", "53"),
+            opened("192.0.2.3", "224.0.0.251"), opened("2001:db8::3", "fd00:1::1"), opened("192.0.2.3", "255.255.255.255"),
+            opened("2001:db8::3", "2001:db8::1", "53"), opened("fe80::1", "ff02::fb"),
+            opened("198.51.100.1", "203.0.113.7"),    # the router itself
+            opened("203.0.113.7", "198.51.100.1")), [])  # from the internet
+
+    def test_a_lease_without_a_host_name_does_not_hide_the_name(self):
+        leases = [0, {"dhcp_leases": [{"hostname": "Fixture PC", "ipaddr": "192.0.2.3",
+                                       "macaddr": "02:00:00:00:00:01"}],
+                      "dhcp6_leases": [{"ip6addr": "2001:db8::3", "macaddr": "02:00:00:00:00:01"}]}]
+        self.sync(leases, 1000, connections=[0, {"result": [opened("192.0.2.3", "203.0.113.7")]}])
+        self.assertEqual(self.app.get("/api/connections", {})["devices"][0]["device"], "Fixture PC")
+
+    def test_a_lease_without_a_mac_address_does_not_split_a_device(self):
+        leases = [0, {"dhcp_leases": [], "dhcp6_leases": [{"ip6addr": "2001:db8::3"},
+                                                          {"ip6addr": "2001:db8:0:5::7"}]}]
+        self.sync(leases, 1000, TRAFFIC, connections=[0, {"result": [
+            opened("192.0.2.3", "203.0.113.7", size="5"), opened("2001:db8::3", "2001:db8:ffff::9", size="4"),
+            opened("2001:db8:0:5::7", "2001:db8:ffff::9", size="3")]}])
+        self.assertEqual([(d["device"], d["bytes"]) for d in self.app.get("/api/connections", {})["devices"]],
+                         [("02:00:00:00:00:01", 9), ("2001:db8:0:5::7", 3)])
+
+    def test_a_connection_without_a_port_or_byte_count_is_kept(self):
+        row = {"layer4": "ICMP", "src": "192.0.2.3", "dst": "203.0.113.7"}
+        self.assertEqual(self.connect(row), [("Fixture PC", "203.0.113.7", "ICMP", None, None)])
+        self.assertIsNone(self.app.get("/api/connections", {})["devices"][0]["bytes"])
+
+    def test_an_address_two_devices_have_used_is_not_given_to_either(self):
+        traffic = dict(TRAFFIC, data=TRAFFIC["data"] + [
+            [4, "02:00:00:00:00:05", "192.0.2.4", "DNS", 1, 50, 1, 60, 1]])
+        self.sync(NO_LEASES, 1000, traffic, connections=[0, {"result": [opened("192.0.2.4", "203.0.113.7")]}])
+        self.assertEqual(self.app.get("/api/connections", {})["devices"][0]["device"], "192.0.2.4")
+
+    def test_names_from_config_are_used_everywhere(self):
+        mac, ip = "02:00:00:00:00:01", "192.0.2.3"
+        for names in ({mac.upper(): "Desktop"}, {ip: "Desktop"}, {mac: "Desktop", ip: "Other"}):
+            self.app.names = read_names({"names": names})
+            self.assertEqual(self.connect(opened(ip, "203.0.113.7"))[0][0], "Desktop")
+            self.assertEqual(self.app.get("/api/device-traffic", {})["devices"][0]["name"], "Desktop")
+            self.assertEqual(self.app.get("/api/dhcp-leases", {})["leases"][0]["hostname"], "Desktop")
+        self.app.names = read_names({"names": {"192.0.2.8": "Printer"}})  # no MAC address known
+        rows = self.app.get("/api/device-traffic", {})["devices"]
+        self.assertEqual([d["name"] for d in rows if d["ips"] == ["192.0.2.8"]], ["Printer"])
+        self.assertEqual(read_names({}), {})
+        for bad in ([], {"a": 5}, {"a": " "}):
+            with self.assertRaisesRegex(SystemExit, "names"):
+                read_names({"names": bad})
+
+    def test_a_name_by_ip_address_works_without_a_lease_for_it(self):
+        mac, ip = "02:00:00:00:00:01", "192.0.2.3"
+        self.app.names = read_names({"names": {ip: "Printer"}})
+        self.app.recorder = Mock(**{"state.return_value": {"on": False, "last_packet_ms": None, "error": None}})
+        with self.db:
+            store.add_destinations(self.db, {(0, mac, "203.0.113.7", "TCP", 443): [1, 1]}, {})
+        lease = [0, {"dhcp_leases": [], "dhcp6_leases": [{"ip6addr": "2001:db8::3"}]}]
+        self.sync(lease, 1000, TRAFFIC, connections=[0, {"result": [opened(ip, "203.0.113.7")]}])
+        self.assertEqual(self.app.get("/api/device-traffic", {})["devices"][0]["name"], "Printer")
+        self.assertEqual(self.app.get("/api/connections", {})["devices"][0]["device"], "Printer")
+        self.assertEqual(self.app.get("/api/destinations", {})["devices"][0]["device"], "Printer")
+        self.assertEqual(self.app.get("/api/dhcp-leases", {})["leases"][0]["hostname"], "Printer")
+
+    def test_a_name_by_ip_address_is_not_given_to_devices_that_shared_it(self):
+        traffic = dict(TRAFFIC, data=[[4, "02:00:00:00:00:0%d" % n, "192.0.2.4", "DNS", 1, 5, 1, 6, 1]
+                                      for n in (5, 6)])
+        self.app.names = read_names({"names": {"192.0.2.4": "Printer"}})
+        self.sync(NO_LEASES, 1000, traffic, connections=[0, {"result": [opened("192.0.2.4", "203.0.113.7")]}])
+        self.assertEqual([d["name"] for d in self.app.get("/api/device-traffic", {})["devices"]], ["", ""])
+        self.assertEqual(self.app.get("/api/connections", {})["devices"][0]["device"], "Printer")
+
+    def test_a_new_read_replaces_the_connections_and_a_failed_one_keeps_them(self):
+        self.connect(opened("192.0.2.3", "203.0.113.7"))
+        self.assertEqual(len(self.connect(opened("192.0.2.3", "203.0.113.8"), now=2000)), 1)
+        good = self.app.get("/api/connections", {})
+        self.assertEqual((good["last_good_ms"], good["devices"][0]["connections"][0]["remote_ip"]), (2000, "203.0.113.8"))
+        for bad in ([6], [0, {}], [0, {"result": [5]}], [0, {"result": [{"layer4": "TCP"}]}],
+                    [0, {"result": [opened("192.0.2.3", "nowhere")]}],
+                    [0, {"result": [opened("192.0.2.3", "203.0.113.7", size="-5")]}],
+                    [0, {"result": [opened("192.0.2.3", "203.0.113.7", dport="http")]}]):
+            report = self.sync(NO_LEASES, 3000, connections=bad)
+            self.assertFalse(report["connections"]["ok"], bad)
+            self.assertTrue(report["device_traffic"]["ok"])
+        self.assertEqual(self.app.get("/api/connections", {})["last_good_ms"], 2000)
+
+    def test_connections_are_read_with_the_request_the_routers_own_page_makes(self):
+        self.sync(NO_LEASES, 1000)
+        self.assertEqual(json.loads(self.connection.request.call_args.args[2])["params"],
+                         [SESSION, "luci", "getConntrackList", {}])
+
+    def test_the_exporter_is_started_and_stopped_by_name_and_nothing_else(self):
+        for on, action in ((True, "start"), (False, "stop")):
+            self.connection.getresponse = Mock(side_effect=[reply(LOGIN), reply([0, {"result": True}])])
+            self.app.adapter.set_exporter(on)
+            self.assertEqual(json.loads(self.connection.request.call_args.args[2])["params"],
+                             [SESSION, "luci", "setInitAction", {"name": "softflowd", "action": action}])
+        for answer in ([0, {"result": False}], [0, {"error": "No such init script"}], [6]):
+            self.connection.getresponse = Mock(side_effect=[reply(LOGIN), reply(answer)])
+            with self.assertRaises(RouterError):
+                self.app.adapter.set_exporter(True)
+
+    def test_a_running_exporter_is_found_in_the_process_list(self):
+        for commands, expected in ((["/usr/sbin/softflowd -d -i br-lan", "[kworker]"], True),
+                                   (["/sbin/procd", "grep softflowd", ""], False), ([], False)):
+            self.connection.getresponse = Mock(side_effect=[
+                reply(LOGIN), reply([0, {"result": [{"PID": "1", "COMMAND": c} for c in commands]}])])
+            self.assertEqual(self.app.adapter.exporter_running(), expected)
+        self.connection.getresponse = Mock(side_effect=[reply(LOGIN), reply([0, {}])])
+        with self.assertRaises(RouterError):
+            self.app.adapter.exporter_running()
 
     def test_dashboard_uses_the_lease_view_and_hides_unsupported_api_routes(self):
         self.sync([0, {"dhcp_leases": [{"ipaddr": "192.0.2.3"}], "dhcp6_leases": []}], 1000)

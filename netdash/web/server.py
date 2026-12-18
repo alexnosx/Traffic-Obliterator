@@ -6,6 +6,7 @@ Run: python -m netdash.web.server   (or double-click "Open Dashboard.bat")
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 import time
 import urllib.request
@@ -14,9 +15,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .. import analysis, collector, store, survey
+from .. import analysis, collector, netflow, store, survey
 from ..adapters import load_adapter
-from ..adapters.base import CAP_DEVICE_TRAFFIC, CAP_DHCP_LEASES
+from ..adapters.base import CAP_CONNECTIONS, CAP_DEVICE_TRAFFIC, CAP_DHCP_LEASES, CAP_NETFLOW, RouterError
 from ..config import DATA_DIR, load_config
 from . import queries
 
@@ -29,23 +30,85 @@ FILES = {
 }
 
 
+LAST_RECORDS_SECONDS = 3  # for what the exporter sends when it stops
+
+
+def read_names(config: dict) -> dict:
+    """The "names" in config.json: a label per MAC or IP address."""
+    names = config.get("names", {})
+    if not isinstance(names, dict) or not all(isinstance(n, str) and n.strip() for n in names.values()):
+        raise SystemExit('In config.json, "names" must give each MAC or IP address a name, '
+                         'for example {"02:00:00:00:00:01": "Desktop"}.')
+    return {address.strip().lower(): name.strip() for address, name in names.items()}
+
+
 class App:
     """What a request needs: the database, the router adapter, and the
     outcome of the last sync this server ran."""
 
-    def __init__(self, db, adapter, model=None):
+    def __init__(self, db, adapter, model=None, recorder=None, names=None):
         self.db = db
         self.adapter = adapter
         self.model = model
+        self.names = names or {}  # labels from config.json, see read_names
+        self.recorder = recorder  # only for a router that sends NetFlow
         self.lease_view = (CAP_DHCP_LEASES in adapter.capabilities
-                           and adapter.capabilities <= {CAP_DHCP_LEASES, CAP_DEVICE_TRAFFIC})
+                           and adapter.capabilities <= {CAP_DHCP_LEASES, CAP_DEVICE_TRAFFIC,
+                                                        CAP_CONNECTIONS, CAP_NETFLOW})
         self.last_sync = None
+        self.exporter_running = None  # None if not known
+        self.exporter_error = None
 
     def sync(self) -> dict:
         now_ms = int(time.time() * 1000)
-        self.last_sync = {"at_ms": now_ms,
-                          "report": collector.sync(self.adapter, self.db, now_ms)}
+        report = collector.sync(self.adapter, self.db, now_ms)
+        if self.recorder:
+            try:
+                with self.db:
+                    store.delete_old_destinations(self.db, now_ms)
+            except sqlite3.Error as exc:  # busy or read-only: the next sync tries again
+                report["destinations"] = {"ok": False, "added": 0, "error":
+                                          "Old records were not deleted (%s)" % exc}
+            try:
+                self.exporter_running = self.adapter.exporter_running()
+            except RouterError:
+                self.exporter_running = None
+        self.last_sync = {"at_ms": now_ms, "report": report}
         return self.last_sync
+
+    def recording(self) -> dict:
+        state = self.recorder.state()
+        # Data that arrives proves that the exporter was started after all.
+        problem = None if state["on"] and state["last_packet_ms"] else self.exporter_error
+        return dict(state, error=state["error"] or problem, exporter_running=self.exporter_running)
+
+    def record(self, on: bool) -> dict:
+        """The recording button. Listens first and stops listening last,
+        because the exporter sends what it still holds when it stops.
+        Raises OSError if this computer cannot listen."""
+        if on:
+            self.recorder.start()
+        try:
+            self.adapter.set_exporter(on)
+        except RouterError as exc:
+            self.exporter_error = ("softflowd could not be %s (%s). Try it in LuCI, under System > Startup."
+                                   % ("started" if on else "stopped", exc))
+            self.exporter_running = None if on else True
+        else:
+            self.exporter_error, self.exporter_running = None, on
+            if not on and self.recorder.state()["on"]:
+                time.sleep(LAST_RECORDS_SECONDS)
+        if not on:
+            self.recorder.stop()
+        return self.recording()
+
+    def close(self) -> None:
+        """The app ends: a recording in progress ends with it."""
+        if self.recorder and self.recorder.state()["on"]:
+            self.record(False)
+
+    def delete_destinations(self) -> None:
+        self.recorder.delete_all(self.db)
 
     def report_seen(self, receipt) -> dict:
         """The page finished showing the report that carried this receipt.
@@ -64,9 +127,13 @@ class App:
                         last_sync=self.last_sync)
         if self.lease_view:
             if path == "/api/dhcp-leases":
-                return store.dhcp_lease_snapshot(self.db)
+                return queries.dhcp_leases(self.db, self.names)
             if path == "/api/device-traffic" and CAP_DEVICE_TRAFFIC in self.adapter.capabilities:
-                return queries.device_traffic(self.db)
+                return queries.device_traffic(self.db, self.names)
+            if path == "/api/connections" and CAP_CONNECTIONS in self.adapter.capabilities:
+                return queries.connections(self.db, self.names)
+            if path == "/api/destinations" and self.recorder:
+                return dict(queries.destinations(self.db, self.names), **self.recording())
             return None
         if path == "/api/overview":
             return queries.overview(self.db, now_ms, routine)
@@ -147,9 +214,27 @@ class _Handler(BaseHTTPRequestHandler):
             except (ValueError, KeyError, TypeError):
                 result = None
             return self._send(400) if result is None else self._json(result)
+        if self.app.recorder and path == "/api/recording":
+            return self._record(body)
+        if self.app.recorder and path == "/api/destinations/delete":
+            self.app.delete_destinations()
+            return self._json({})
         if path == "/api/analyze":
             return self._analyze(body)
         self._send(404)
+
+    def _record(self, body):
+        try:
+            on = json.loads(body)["on"]
+        except (ValueError, KeyError, TypeError, RecursionError):
+            on = None
+        if not isinstance(on, bool):
+            return self._send(400)
+        try:
+            self._json(self.app.record(on))
+        except OSError as exc:
+            self._json({"error": "Could not listen for the router on UDP port %d (%s)."
+                        % (self.app.recorder.port, type(exc).__name__)}, 503)
 
     def _analyze(self, body):
         try:
@@ -227,9 +312,12 @@ def main(argv=None) -> int:
     if not isinstance(model, str):
         raise SystemExit('In config.json, "analysis" must hold a "model" string.')
     model = model.strip()
+    names = read_names(config)
     DATA_DIR.mkdir(exist_ok=True)
-    app = App(store.open_db(DATA_DIR / adapter.database_name), adapter,
-              analysis.Ollama(model) if model else None)
+    database = DATA_DIR / adapter.database_name
+    app = App(store.open_db(database), adapter, analysis.Ollama(model) if model else None,
+              netflow.Recorder(adapter.netflow_host, database)
+              if CAP_NETFLOW in adapter.capabilities else None, names)
     try:
         httpd = make_server(app)
     except OSError:
@@ -243,12 +331,18 @@ def main(argv=None) -> int:
     for line in collector.describe(app.sync()["report"]):
         print(line)
     print("\nDashboard: %s" % url)
-    print("Close this window to stop it.")
+    if app.recorder:
+        # Windows ends the app with its window, before it can stop the exporter.
+        print("If you are recording, press Stop recording on the page first. Then close this window.")
+    else:
+        print("Close this window to stop it.")
     show()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        app.close()
     return 0
 
 

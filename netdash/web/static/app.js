@@ -370,10 +370,103 @@ async function deviceTraffic() {
   ].filter(Boolean);
 }
 
-async function dhcpLeases() {
-  const [traffic, data] = await Promise.all([deviceTraffic(), api("/api/dhcp-leases")]);
+// Opens a public lookup site. The address leaves this computer only on a click.
+function lookup(ip) {
+  return el("a", { class: "lookup", href: "https://ipinfo.io/" + ip, target: "_blank",
+    rel: "noopener noreferrer", "aria-label": "Look up " + ip },
+    svg("svg", { viewBox: "0 0 24 24" },
+      svg("rect", { x: 3, y: 3, width: 18, height: 18, rx: 2 }),
+      svg("path", { d: "M9.1 9a3 3 0 0 1 5.8 1c0 2-2.9 2.5-2.9 4M12 17.5h.01" })));
+}
+
+async function connections() {
+  const reply = await fetch("/api/connections");
+  if (reply.status === 404) return []; // this router family does not list them
+  if (!reply.ok) throw new Error("/api/connections answered " + reply.status);
+  const data = await reply.json();
+  const counted = (n) => (n === null ? "Not counted" : routerBytes(n));
   return [
-    ...traffic,
+    el("h2", null, "Current connections"),
+    el("p", { class: "sub" }, "Connections from each device to the internet, open at the last read. "
+      + "Data is download and upload together."),
+    data.last_good_ms ? el("p", { class: "sub" }, "Last successful read " + stamp(data.last_good_ms)) : null,
+    ...data.devices.map((device) => el("details", { class: "card" },
+      el("summary", null, el("b", null, device.device), " " + counted(device.bytes)),
+      table([["Remote address"], ["Port"], ["Data, both ways", "num"]],
+        device.connections.map((c) => el("tr", null,
+          el("td", { class: "wrap" }, c.remote_ip, lookup(c.remote_ip)), el("td", null, c.protocol + (c.port ? " " + c.port : "")),
+          el("td", { class: "num" }, counted(c.bytes))))))),
+    !data.devices.length && el("p", { class: "empty" }, data.last_good_ms === null
+        ? "Waiting for the first successful connection read." : "No connections in the last read."),
+  ].filter(Boolean);
+}
+
+function recordingState(data) {
+  if (data.error) return data.error;
+  if (!data.on) {
+    return (data.exporter_running ? "Recording is off, but softflowd is still running on the router. "
+      : "Recording is off. Start recording also starts softflowd on the router, and Stop recording stops it. ")
+      + "Flow offloading must be off, or large transfers are missed.";
+  }
+  return data.last_packet_ms ? "Recording. Last data from the router " + stamp(data.last_packet_ms) + "."
+    : "Recording. Waiting for data from the router, which can take a minute or two.";
+}
+
+// A button that sends one request, then shows the page again.
+function actionButton(text, path, body, question) {
+  const button = el("button", { type: "button" }, text);
+  button.addEventListener("click", async () => {
+    if (question && !window.confirm(question)) return;
+    button.disabled = true;
+    try {
+      const reply = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body) });
+      if (!reply.ok) throw new Error((await reply.json().catch(() => ({}))).error || path + " answered " + reply.status);
+      await render();
+    } catch (error) {
+      button.disabled = false;
+      window.alert(String(error.message || error));
+    }
+  });
+  return button;
+}
+
+async function destinations() {
+  const reply = await fetch("/api/destinations");
+  if (reply.status === 404) return []; // this router family does not send NetFlow
+  if (!reply.ok) throw new Error("/api/destinations answered " + reply.status);
+  const data = await reply.json();
+  const recorded = data.recordings.length > 0;
+  const times = data.recordings.map((t) => stamp(t.started_ms) + " to " + stamp(t.ended_ms));
+  return [
+    el("h2", null, "Destinations"),
+    el("p", { class: "sub" }, "Where each device sent data while recording was on, largest upload first. "
+      + "Records are deleted after 30 days."),
+    el("p", { class: "sub" }, recordingState(data)),
+    el("p", { class: "actions" },
+      actionButton(data.on ? "Stop recording" : "Start recording", "/api/recording", { on: !data.on }),
+      !data.on && data.exporter_running && actionButton("Stop softflowd", "/api/recording", { on: false }),
+      recorded && actionButton("Delete all recorded destinations", "/api/destinations/delete", {},
+        "Delete all recorded destinations? This cannot be undone.")),
+    recorded && el("details", { class: "sub" },
+      el("summary", null, "Recorded " + times[0] + (times.length > 1 ? " and " + (times.length - 1) + " earlier" : "")),
+      el("ul", null, times.map((t) => el("li", null, t)))),
+    ...data.devices.map((device) => el("details", { class: "card" },
+      el("summary", null, el("b", null, device.device), " " + routerBytes(device.up) + " up, "
+        + routerBytes(device.down) + " down"),
+      device.total > device.destinations.length
+        && el("p", { class: "sub" }, "The " + device.destinations.length + " largest of " + device.total + "."),
+      table([["Remote address"], ["Port"], ["Upload", "num"], ["Download", "num"]],
+        device.destinations.map((d) => el("tr", null,
+          el("td", { class: "wrap" }, d.remote_ip, lookup(d.remote_ip)), el("td", null, d.protocol + (d.port ? " " + d.port : "")),
+          el("td", { class: "num" }, routerBytes(d.up)), el("td", { class: "num" }, routerBytes(d.down))))))),
+    !data.devices.length && el("p", { class: "empty" }, recorded ? "No internet traffic recorded yet." : "Nothing recorded."),
+  ].filter(Boolean);
+}
+
+async function dhcpLeases() {
+  const data = await api("/api/dhcp-leases");
+  return [
     el("h2", null, "DHCP leases"),
     el("p", { class: "sub" }, "Addresses assigned by the router. A lease can remain after a device disconnects."),
     data.last_good_ms ? el("p", { class: "sub" }, "Last successful read " + stamp(data.last_good_ms)) : null,
@@ -450,8 +543,8 @@ async function blocked() {
 }
 
 // ---- sync state ----
-const SOURCES = { devices: "Devices", dhcp_leases: "DHCP leases", device_traffic: "Traffic per device", app_usage: "App usage",
-                  flows: "Blocked traffic", flags: "Flags" };
+const SOURCES = { devices: "Devices", dhcp_leases: "DHCP leases", device_traffic: "Traffic per device", connections: "Current connections", app_usage: "App usage",
+                  flows: "Blocked traffic", flags: "Flags", destinations: "Destinations" };
 // A Sync now request that did not complete stays on screen until a
 // later one completes.
 let syncRequestError = null;
@@ -473,17 +566,19 @@ async function refreshStatus() {
     failed.length > 0 && el("strong", null, "The last sync failed for: "
       + failed.map(([name]) => SOURCES[name] || name).join(", ")),
     ...failed.map(([name, r]) => el("p", null, (SOURCES[name] || name) + ": " + r.error + ". "
-      + (s.last_good[name] ? "Showing data up to " + stamp(s.last_good[name]) + "."
+      + (name === "destinations" ? "The next sync tries again." : s.last_good[name] ? "Showing data up to " + stamp(s.last_good[name]) + "."
                            : "No data from this source yet."))),
   ].filter(Boolean));
 }
 
+const leaseView = document.body.dataset.inventory === "dhcp-leases";
+
 async function render() {
   hideTip();
   const [, view, argument] = location.hash.split("/");
-  const views = document.body.dataset.inventory === "dhcp-leases" ? { overview: dhcpLeases }
+  const views = leaseView ? { traffic: deviceTraffic, connections, destinations, leases: dhcpLeases }
     : { overview, report, devices, blocked, device: () => device(decodeURIComponent(argument || "")) };
-  const name = Object.prototype.hasOwnProperty.call(views, view) ? view : "overview";
+  const name = Object.prototype.hasOwnProperty.call(views, view) ? view : Object.keys(views)[0];
   for (const link of document.querySelectorAll("nav a")) {
     link.classList.toggle("current", link.dataset.view === (name === "device" ? "devices" : name));
   }
@@ -519,5 +614,11 @@ byId("sync-now").addEventListener("click", async (event) => {
   button.textContent = "Sync now";
   await render();
 });
+if (leaseView) {
+  const tabs = { traffic: "Traffic per device", connections: "Current connections",
+    destinations: "Destinations", leases: "DHCP leases" };
+  document.querySelector("nav").replaceChildren(...Object.entries(tabs).map(([view, name]) =>
+    el("a", { href: "#/" + view, "data-view": view }, name)));
+}
 window.addEventListener("hashchange", render);
 render();

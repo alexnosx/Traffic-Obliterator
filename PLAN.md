@@ -28,6 +28,7 @@ the data would leak. Everything else waits.
 | D2 | Roles | Assumed: Claude builds, Codex reviews at each gate, the owner approves each commit | Owner |
 | D3 | NetFlow in version one | Decided: off. Switched on by hand when a device needs investigating | Owner, 2026-11-16 |
 | D4 | Router's built-in block rules | Decided: routine. Counted, not listed, never flagged. Only rules the owner creates are flagged | Owner, 2026-11-17 |
+| D5 | NetFlow on OpenWrt | Decided: on request. The recording button starts and stops the router's exporter, the only exception to principle 1. The app records only while it is open, and records are deleted after 30 days or sooner by hand. UniFi stays as in D3 | Owner, 2026-12-19 |
 
 ## Goal
 
@@ -40,7 +41,7 @@ Destinations (who each device talked to) are not in version one.
 
 ## Principles
 
-1. Read-only toward the router. Queries only.
+1. Read-only toward the router. Queries only, with the one exception in D5.
 2. Rules detect, the model explains, the owner decides. No model
    output ever triggers an action.
 3. Everything stays on the PC. The page is served on 127.0.0.1 only.

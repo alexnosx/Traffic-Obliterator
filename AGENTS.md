@@ -23,12 +23,13 @@ For any AI agent working in this repository. CLAUDE.md contains only
 
 ## Principles to preserve
 
-- Only read from the router: never send a request that changes a router setting.
+- Only read from the router: never send a request that changes a router setting. The one exception, approved by Alex on 2026-12-19, is starting and stopping the `softflowd` service on OpenWrt for the recording button.
 - Nothing leaves the computer: the page answers on 127.0.0.1 only, and model analysis runs on a local Ollama model.
 - Rules detect, the model explains, Alex decides: no model output ever triggers an action.
 - The core sees only the records in `netdash/adapters/base.py`; router-specific details stay in that router's adapter.
 - Python standard library only: no third-party package without Alex's approval.
-- Background collection, access from other machines, cloud models and NetFlow wait for Alex's decision.
+- Background collection, access from other machines and cloud models wait for Alex's decision.
+- NetFlow is recorded from OpenWrt only, after Alex presses Start recording and while the dashboard is open. The app starts `softflowd` only for that button, and stops it for the stop buttons or when it is ended with Ctrl+C during a recording. Closing the console window does not stop it. It never installs, configures or enables it, and never changes flow offloading or the firewall.
 
 ## Data and secrets
 

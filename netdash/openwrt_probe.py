@@ -119,6 +119,31 @@ def _traffic_rows(connection, session):
     return (periods[0] if periods else ""), [dict(zip(columns, row)) for row in rows]
 
 
+def _connection_rows(connection, session):
+    rows = _call(connection, session, "luci", "getConntrackList").get("result")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise RouterError("Missing connection list")
+    return rows
+
+
+def _set_softflowd(connection, session, action):
+    """The same request as the Start and Stop buttons in LuCI. The service
+    name is fixed, so nothing else on the router can be started or stopped."""
+    if action not in ("start", "stop"):
+        raise ValueError(action)
+    if _call(connection, session, "luci", "setInitAction",
+             {"name": "softflowd", "action": action}).get("result") is not True:
+        raise RouterError("the router could not %s it, is it installed?" % action)
+
+
+def _softflowd_running(connection, session):
+    processes = _call(connection, session, "luci", "getProcessList").get("result")
+    if not isinstance(processes, list) or not all(isinstance(p, dict) for p in processes):
+        raise RouterError("Missing process list")
+    commands = (str(p.get("COMMAND") or "").split(" ")[0] for p in processes)
+    return any(command.rsplit("/", 1)[-1] == "softflowd" for command in commands)
+
+
 def qualify(connection, username, password):
     """Report available input shapes without exporting leases or login data."""
     errors = {}

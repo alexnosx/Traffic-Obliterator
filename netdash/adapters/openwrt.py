@@ -1,4 +1,4 @@
-"""Read DHCP leases and traffic totals from the OpenWrt LAN management interface."""
+"""Read DHCP leases, traffic totals and open connections from the OpenWrt LAN management interface."""
 
 import getpass
 import http.client
@@ -6,9 +6,10 @@ import ipaddress
 from contextlib import closing
 
 from .. import saved_login
-from ..openwrt_probe import _connection_settings, _lease_rows, _login, _traffic_rows, qualify
-from .base import (CAP_DEVICE_TRAFFIC, CAP_DHCP_LEASES, DeviceTraffic, DhcpLease, RouterAdapter,
-                   RouterError)
+from ..openwrt_probe import (_connection_rows, _connection_settings, _lease_rows, _login,
+                             _set_softflowd, _softflowd_running, _traffic_rows, qualify)
+from .base import (CAP_CONNECTIONS, CAP_DEVICE_TRAFFIC, CAP_DHCP_LEASES, CAP_NETFLOW, Connection,
+                   DeviceTraffic, DhcpLease, RouterAdapter, RouterError)
 
 REJECTED = "ubus status 6"  # permission denied: wrong user name or password
 NO_MAC = "00:00:00:00:00:00"  # nlbwmon could not match the address to a device
@@ -18,7 +19,7 @@ class OpenWrtAdapter(RouterAdapter):
     name = "openwrt"
     label = "OpenWrt"
     database_name = "netdash-openwrt.db"
-    capabilities = frozenset({CAP_DHCP_LEASES, CAP_DEVICE_TRAFFIC})
+    capabilities = frozenset({CAP_DHCP_LEASES, CAP_DEVICE_TRAFFIC, CAP_CONNECTIONS, CAP_NETFLOW})
 
     def __init__(self, config):
         super().__init__(config)
@@ -29,6 +30,7 @@ class OpenWrtAdapter(RouterAdapter):
             self.settings = _connection_settings(host, ca_file, config.get("cert_sha256"))
         except RouterError as exc:
             raise SystemExit(str(exc)) from None
+        self.netflow_host = self.settings["host"]
         self.login_file = saved_login.path_from(config.get("env_file"))
         self.username, self.password = self._find_login()
 
@@ -123,6 +125,33 @@ class OpenWrtAdapter(RouterAdapter):
             traffic.append(DeviceTraffic("" if mac == NO_MAC else mac, ip, service or "Other",
                                          up, down, period_start))
         return traffic
+
+    def get_connections(self):
+        with closing(http.client.HTTPSConnection(**self.settings)) as connection:
+            rows = _connection_rows(connection, _login(connection, self.username, self.password))
+        connections = []
+        for row in rows:
+            try:
+                # The router writes IPv6 in its long form.
+                ip, remote_ip = (str(ipaddress.ip_address(row[key])) for key in ("src", "dst"))
+                protocol = row["layer4"]
+                # Not every protocol has a port, and not every connection is counted.
+                port, size = (int(row.get(key) or 0) for key in ("dport", "bytes"))
+            except (KeyError, TypeError, ValueError):
+                raise RouterError("Invalid connection row") from None
+            if not isinstance(protocol, str) or port < 0 or size < 0:
+                raise RouterError("Invalid connection row")
+            connections.append(Connection(ip, remote_ip, protocol.upper(), port or None, size or None))
+        return connections
+
+    def set_exporter(self, on):
+        with closing(http.client.HTTPSConnection(**self.settings)) as connection:
+            _set_softflowd(connection, _login(connection, self.username, self.password),
+                           "start" if on else "stop")
+
+    def exporter_running(self):
+        with closing(http.client.HTTPSConnection(**self.settings)) as connection:
+            return _softflowd_running(connection, _login(connection, self.username, self.password))
 
     def get_dhcp_leases(self):
         with closing(http.client.HTTPSConnection(**self.settings)) as connection:

@@ -8,6 +8,7 @@ from typing import Iterable, Optional
 
 from .adapters.base import AppUsage, Device, Flow
 
+DESTINATION_DAYS = 30
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
     mac TEXT PRIMARY KEY, name TEXT, ip TEXT, vendor TEXT, kind TEXT,
@@ -33,6 +34,14 @@ CREATE TABLE IF NOT EXISTS dhcp_leases (
 CREATE TABLE IF NOT EXISTS device_traffic (
     mac TEXT, ip TEXT, service TEXT, bytes_up INTEGER, bytes_down INTEGER,
     period_start TEXT);
+CREATE TABLE IF NOT EXISTS connections (
+    ip TEXT, remote_ip TEXT, protocol TEXT, port INTEGER, bytes_total INTEGER);
+CREATE TABLE IF NOT EXISTS destinations (
+    hour_ms INTEGER, device TEXT, remote_ip TEXT, protocol TEXT, port INTEGER,
+    bytes_up INTEGER, bytes_down INTEGER,
+    PRIMARY KEY (hour_ms, device, remote_ip, protocol, port));
+CREATE TABLE IF NOT EXISTS recordings (
+    started_ms INTEGER PRIMARY KEY, ended_ms INTEGER);
 CREATE TABLE IF NOT EXISTS synced_hours (
     hour_ms INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS flags (
@@ -51,6 +60,7 @@ def open_db(path) -> sqlite3.Connection:
     # The web server uses the connection from its serving thread, one
     # request at a time.
     db = sqlite3.connect(str(path), check_same_thread=False)
+    db.execute("PRAGMA secure_delete = ON")  # deleted history leaves the file too
     db.executescript(SCHEMA)
     return db
 
@@ -95,6 +105,35 @@ def replace_device_traffic(db, rows):
     db.executemany("INSERT INTO device_traffic VALUES (?, ?, ?, ?, ?, ?)",
                    ((t.device_mac, t.ip, t.service, t.bytes_up, t.bytes_down, t.period_start)
                     for t in rows))
+
+
+def replace_connections(db, rows):
+    """A snapshot: a new read replaces the last one, so no history is kept."""
+    db.execute("DELETE FROM connections")
+    db.executemany("INSERT INTO connections VALUES (?, ?, ?, ?, ?)",
+                   ((c.ip, c.remote_ip, c.protocol, c.port, c.bytes_total) for c in rows))
+
+
+def add_destinations(db, totals: dict, periods: dict) -> None:
+    """Add recorded traffic to the hourly totals. The port is 0 if there is none."""
+    db.executemany(
+        "INSERT INTO destinations VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (hour_ms, device, remote_ip, protocol, port) DO UPDATE SET "
+        "bytes_up = bytes_up + excluded.bytes_up, bytes_down = bytes_down + excluded.bytes_down",
+        [key + tuple(sizes) for key, sizes in totals.items()])
+    db.executemany("INSERT INTO recordings VALUES (?, ?) ON CONFLICT (started_ms) "
+                   "DO UPDATE SET ended_ms = excluded.ended_ms", list(periods.items()))
+
+
+def delete_old_destinations(db, now_ms: int) -> None:
+    oldest = now_ms - DESTINATION_DAYS * 24 * 3600 * 1000
+    db.execute("DELETE FROM destinations WHERE hour_ms < ?", (oldest,))
+    db.execute("DELETE FROM recordings WHERE ended_ms < ?", (oldest,))
+
+
+def delete_destinations(db) -> None:
+    db.execute("DELETE FROM destinations")
+    db.execute("DELETE FROM recordings")
 
 
 def upsert_app_usage(db, rows: Iterable[AppUsage], now_ms: int) -> None:
