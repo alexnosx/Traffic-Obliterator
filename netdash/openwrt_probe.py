@@ -2,31 +2,70 @@
 
 import argparse
 import getpass
+import hashlib
 import http.client
 import json
+import re
 import ssl
 from contextlib import closing
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from .adapters.base import RouterError
 
 
-def _call(connection, session, object_name, method, params=None):
-    request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "call",
-                          "params": [session, object_name, method, params or {}]})
+class _PinnedContext(ssl.SSLContext):
+    """Trust one certificate by its SHA-256 fingerprint.
+
+    OpenWrt's default certificate is self-signed and names no address, so
+    normal verification cannot pass. The check runs on every handshake,
+    before any request is sent on the connection.
+    """
+
+    fingerprint = None
+
+    def wrap_socket(self, *args, **kwargs):
+        tls_socket = super().wrap_socket(*args, **kwargs)
+        certificate = tls_socket.getpeercert(binary_form=True) or b""
+        if hashlib.sha256(certificate).hexdigest() != self.fingerprint:
+            tls_socket.close()
+            raise RouterError("Router certificate fingerprint does not match")
+        return tls_socket
+
+
+def _pinned_context(value):
+    # Browsers display fingerprints in upper case, with colons or spaces.
+    fingerprint = re.sub(r"[:\s]", "", value).lower() if isinstance(value, str) else ""
+    if not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+        raise RouterError("cert_sha256 must be the certificate's SHA-256 fingerprint: 64 hex digits.")
+    context = _PinnedContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE  # the fingerprint check replaces it
+    context.fingerprint = fingerprint
+    return context
+
+
+def _post(connection, path, request, content_type):
     try:
-        connection.request("POST", "/ubus", request, {"Content-Type": "application/json"})
+        connection.request("POST", path, request, {"Content-Type": content_type})
         response = connection.getresponse()
         body = response.read()
     except (OSError, http.client.HTTPException) as exc:
+        connection.close()  # so the next request starts on a new connection
         # Never print request details or a server-supplied message.
         raise RouterError(type(exc).__name__) from None
     if response.status != 200:
         raise RouterError("HTTP %d" % response.status)
     try:
-        payload = json.loads(body)
+        return json.loads(body)
     except ValueError:
         raise RouterError("Invalid JSON response") from None
+
+
+def _call(connection, session, object_name, method, params=None):
+    request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "call",
+                          "params": [session, object_name, method, params or {}]})
+    payload = _post(connection, "/ubus", request, "application/json")
     result = payload.get("result") if isinstance(payload, dict) else None
     if not isinstance(result, list) or not result or type(result[0]) is not int:
         raise RouterError("Unexpected JSON-RPC response")
@@ -52,6 +91,32 @@ def _lease_rows(connection, session):
     if not isinstance(ipv4, list) or not isinstance(ipv6, list):
         raise RouterError("Missing DHCP lease lists")
     return ipv4, ipv6
+
+
+def _nlbwmon(connection, session, arguments):
+    """Run one read of the traffic counter, the way LuCI's own page does.
+    Only "periods" and "download" are used: both read and change nothing."""
+    command = quote("/usr/libexec/nlbwmon-action " + arguments, safe="")
+    payload = _post(connection, "/cgi-bin/cgi-exec",
+                    "sessionid=%s&command=%s" % (quote(session, safe=""), command),
+                    "application/x-www-form-urlencoded")
+    if not isinstance(payload, dict):
+        raise RouterError("Unexpected traffic counter response")
+    return payload
+
+
+def _traffic_rows(connection, session):
+    """The start of the current counting period, and its rows as dicts."""
+    periods = _nlbwmon(connection, session, "periods").get("periods")
+    if not isinstance(periods, list) or not all(isinstance(p, str) for p in periods):
+        raise RouterError("Missing traffic periods")
+    table = _nlbwmon(connection, session, "download -g family,mac,ip,layer7")
+    columns, rows = table.get("columns"), table.get("data")
+    if (not isinstance(columns, list) or not isinstance(rows, list)
+            or not {"mac", "ip", "layer7", "rx_bytes", "tx_bytes"} <= set(map(str, columns))
+            or any(not isinstance(row, list) or len(row) != len(columns) for row in rows)):
+        raise RouterError("Unexpected traffic table")
+    return (periods[0] if periods else ""), [dict(zip(columns, row)) for row in rows]
 
 
 def qualify(connection, username, password):
@@ -98,7 +163,7 @@ def qualify(connection, username, password):
     return report
 
 
-def _connection_settings(router, ca_file):
+def _connection_settings(router, ca_file, cert_sha256=None):
     try:
         origin = urlsplit(router)
         port = origin.port
@@ -107,10 +172,15 @@ def _connection_settings(router, ca_file):
     if (origin.scheme != "https" or not origin.hostname or origin.username is not None
             or origin.path not in ("", "/") or origin.query or origin.fragment):
         raise RouterError("Provide the router's HTTPS origin, with an optional port.")
-    try:
-        tls = ssl.create_default_context(cafile=ca_file)
-    except OSError:
-        raise RouterError("Could not load the router certificate trust file.") from None
+    if cert_sha256 is not None:
+        if ca_file is not None:
+            raise RouterError("Use cert_sha256 or ca_file, not both.")
+        tls = _pinned_context(cert_sha256)
+    else:
+        try:
+            tls = ssl.create_default_context(cafile=ca_file)
+        except OSError:
+            raise RouterError("Could not load the router certificate trust file.") from None
     return {"host": origin.hostname, "port": port, "timeout": 10, "context": tls}
 
 
@@ -119,9 +189,10 @@ def main():
     parser.add_argument("router", help="HTTPS origin for the router's LAN interface")
     parser.add_argument("--username", required=True, help="OpenWrt RPC account")
     parser.add_argument("--ca-file", help="PEM trust file for a local router certificate")
+    parser.add_argument("--cert-sha256", help="SHA-256 fingerprint of a self-signed certificate")
     args = parser.parse_args()
     try:
-        settings = _connection_settings(args.router, args.ca_file)
+        settings = _connection_settings(args.router, args.ca_file, args.cert_sha256)
     except RouterError as exc:
         parser.error(str(exc))
     password = getpass.getpass("OpenWrt password: ")

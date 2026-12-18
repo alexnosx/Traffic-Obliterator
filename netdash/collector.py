@@ -16,7 +16,8 @@ from typing import Optional
 
 from . import store, survey
 from .adapters import load_adapter
-from .adapters.base import CAP_APP_USAGE, CAP_BLOCKED, CAP_DEVICES, CAP_DHCP_LEASES, CAP_FLOWS
+from .adapters.base import (CAP_APP_USAGE, CAP_BLOCKED, CAP_DEVICE_TRAFFIC, CAP_DEVICES,
+                            CAP_DHCP_LEASES, CAP_FLOWS)
 from .config import DATA_DIR, load_config
 
 HOUR = 3600 * 1000
@@ -38,6 +39,12 @@ def _dhcp_leases(adapter, db, now_ms, last_good):
     return len(leases)
 
 
+def _device_traffic(adapter, db, now_ms, last_good):
+    traffic = adapter.get_device_traffic()
+    store.replace_device_traffic(db, traffic)
+    return len(traffic)
+
+
 def _app_usage(adapter, db, now_ms, last_good):
     top = now_ms // HOUR * HOUR  # the hour still in progress is not read
     start = max(_since(last_good, now_ms), top - USAGE_REACH) // HOUR * HOUR
@@ -53,6 +60,7 @@ def _flows(adapter, db, now_ms, last_good):
 SOURCES = (
     ("devices", {CAP_DEVICES}, _devices),
     ("dhcp_leases", {CAP_DHCP_LEASES}, _dhcp_leases),
+    ("device_traffic", {CAP_DEVICE_TRAFFIC}, _device_traffic),
     ("app_usage", {CAP_APP_USAGE}, _app_usage),
     ("flows", {CAP_FLOWS, CAP_BLOCKED}, _flows),
 )
@@ -77,6 +85,8 @@ def sync(adapter, db, now_ms: Optional[int] = None) -> dict:
                               "added": sum(store.counts(db).values()) - before}
             if source == CAP_DHCP_LEASES:
                 report[source]["leases_read"] = count
+            elif source == CAP_DEVICE_TRAFFIC:
+                report[source]["totals_read"] = count
     # The rules run on whatever is stored, after every sync.
     if not adapter.capabilities & {CAP_DEVICES, CAP_APP_USAGE, CAP_BLOCKED, CAP_FLOWS}:
         return report
@@ -99,9 +109,11 @@ def describe(report: dict) -> list:
             status = "FAILED  %s" % result["error"]
         elif "leases_read" in result:
             status = "%d leases read" % result["leases_read"]
+        elif "totals_read" in result:
+            status = "%d traffic totals read" % result["totals_read"]
         else:
             status = "%d rows added" % result["added"]
-        lines.append("  %-12s %s" % (source, status))
+        lines.append("  %-14s %s" % (source, status))
     return lines
 
 

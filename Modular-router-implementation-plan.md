@@ -33,13 +33,19 @@ The remaining gate is to run the connection test and dashboard on the
 actual unit, compare the lease list with LuCI, and verify that a refresh
 reflects a change in the router's lease list.
 
+Alex chose a traffic total per device as the next view. The adapter reads
+it from `nlbwmon` through `/cgi-bin/cgi-exec`, as LuCI's own page does.
+On 2026-12-18 Alex confirmed that the dashboard displays traffic from the
+actual unit. Its remaining gate is to compare the totals with LuCI. Usage over
+time and live connections wait for a separate decision.
+
 The first step is a read-only probe over the router's existing LAN HTTPS connection. Run this from the project folder while connected to the ASUS LAN:
 
 ```powershell
 python -m netdash.openwrt_probe https://ROUTER_HOST --username ROUTER_USER
 ```
 
-Use the host name that matches the router's certificate. For a locally issued certificate, pass the trusted PEM file with `--ca-file`. The probe prompts for the password and prints the firmware, DHCP lease counts and WAN counters or the error for each read. Run it twice around one known transfer and compare with LuCI. DHCP lease counts are not live presence or a unique device count.
+Use the host name that matches the router's certificate. For a locally issued certificate, pass the trusted PEM file with `--ca-file`. For a self-signed certificate, pass its SHA-256 fingerprint with `--cert-sha256`. The probe prompts for the password and prints the firmware, DHCP lease counts and WAN counters or the error for each read. Run it twice around one known transfer and compare with LuCI. DHCP lease counts are not live presence or a unique device count.
 
 Check the router's operating mode, local read permissions, and authenticated `ubus` access over the LAN. Verify the client inventory and WAN byte counters against LuCI. Check whether `nlbwmon` and firewall logging already provide per-device usage and blocked events. Implement only the sources verified on the unit. Treat port-based protocol labels separately from application usage. Validate the adapter on a supported OpenWrt release before routine use, since the [23.05 series has reached end of support](https://lists.openwrt.org/pipermail/openwrt-announce/2025-August/000070.html).
 

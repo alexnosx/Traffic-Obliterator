@@ -27,6 +27,13 @@ function bytes(n) {
   while (n >= 1000 && i < units.length - 1) { n /= 1000; i += 1; }
   return (n >= 100 || i === 0 ? n.toFixed(0) : n.toFixed(1).replace(".0", "")) + " " + units[i];
 }
+// The same format as OpenWrt's own pages, so the numbers can be compared.
+function routerBytes(n) {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let i = 0;
+  while (n > 1024 && i < units.length - 1) { n /= 1024; i += 1; }
+  return (i ? n.toFixed(2) : n) + " " + units[i];
+}
 const two = (n) => String(n).padStart(2, "0");
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -39,7 +46,7 @@ function duration(seconds) {
   return h ? h + " h " + m + " min" : (m || 1) + " min";
 }
 const total = (t) => t.down + t.up;
-const split = (t) => bytes(t.down) + " down, " + bytes(t.up) + " up";
+const split = (t, format = bytes) => format(t.down) + " down, " + format(t.up) + " up";
 
 async function api(path, options) {
   const reply = await fetch(path, options);
@@ -317,9 +324,42 @@ async function devices() {
   ];
 }
 
-async function dhcpLeases() {
-  const data = await api("/api/dhcp-leases");
+function trafficTypes(types) {
+  const line = (t) => t.type + " " + routerBytes(total(t));
+  if (types.length <= 3) return types.map(line).join(", ");
+  return el("details", null,
+    el("summary", null, types.slice(0, 3).map(line).join(", ") + " and " + (types.length - 3) + " more"),
+    el("ul", null, types.map((t) => el("li", null, t.type + ": " + split(t, routerBytes)))));
+}
+
+async function deviceTraffic() {
+  const reply = await fetch("/api/device-traffic");
+  if (reply.status === 404) return []; // this router family has no traffic totals
+  if (!reply.ok) throw new Error("/api/device-traffic answered " + reply.status);
+  const data = await reply.json();
+  const all = data.devices.reduce((sum, d) => ({ down: sum.down + d.down, up: sum.up + d.up }), { down: 0, up: 0 });
+  const [y, m, d] = data.period_start.split("-").map(Number);
+  const since = d ? "since " + d + " " + MONTHS[m - 1] + " " + y : "in the router's current counting period";
   return [
+    el("h2", null, "Traffic per device"),
+    el("p", { class: "sub" }, "Totals counted by the router " + since
+      + ". Types come from port numbers, so HTTPS can be any website or app."),
+    data.last_good_ms ? el("p", { class: "sub" }, "Last successful read " + stamp(data.last_good_ms)) : null,
+    data.devices.length ? card("All devices: " + split(all, routerBytes), table(
+      [["Device"], ["Download", "num"], ["Upload", "num"], ["Total", "num"], ["By type"]],
+      data.devices.map((row) => el("tr", null,
+        el("td", null, row.name || row.mac || "Not matched to a device", el("small", null, row.ips.join(", "))),
+        el("td", { class: "num" }, routerBytes(row.down)), el("td", { class: "num" }, routerBytes(row.up)),
+        el("td", { class: "num" }, routerBytes(total(row))), el("td", { class: "wrap" }, trafficTypes(row.types))))))
+      : el("p", { class: "empty" }, data.last_good_ms === null
+        ? "Waiting for the first successful traffic read." : "No traffic in the last read."),
+  ].filter(Boolean);
+}
+
+async function dhcpLeases() {
+  const [traffic, data] = await Promise.all([deviceTraffic(), api("/api/dhcp-leases")]);
+  return [
+    ...traffic,
     el("h2", null, "DHCP leases"),
     el("p", { class: "sub" }, "Addresses assigned by the router. A lease can remain after a device disconnects."),
     data.last_good_ms ? el("p", { class: "sub" }, "Last successful read " + stamp(data.last_good_ms)) : null,
@@ -396,7 +436,7 @@ async function blocked() {
 }
 
 // ---- sync state ----
-const SOURCES = { devices: "Devices", dhcp_leases: "DHCP leases", app_usage: "App usage",
+const SOURCES = { devices: "Devices", dhcp_leases: "DHCP leases", device_traffic: "Traffic per device", app_usage: "App usage",
                   flows: "Blocked traffic", flags: "Flags" };
 // A Sync now request that did not complete stays on screen until a
 // later one completes.

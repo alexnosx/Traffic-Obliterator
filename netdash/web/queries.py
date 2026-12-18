@@ -174,3 +174,28 @@ def blocked(db, now_ms: int, routine=frozenset()) -> dict:
                        [since] + args, 200)
     return {"policies": policies, "other": other,
             "other_total": sum(p["flows"] for p in policies if not p["routine"])}
+
+
+def device_traffic(db):
+    """Totals of the router's current counting period, busiest device
+    first. Traffic without a known device is listed by its address."""
+    names = dict(db.execute("SELECT lower(mac), hostname FROM dhcp_leases "
+                            "WHERE mac != '' AND hostname != ''"))
+    found, period_start = {}, ""
+    for mac, ip, service, up, down, period_start in db.execute(
+            "SELECT mac, ip, service, bytes_up, bytes_down, period_start FROM device_traffic"):
+        device = found.setdefault(mac or ip, {"mac": mac, "name": names.get(mac, ""),
+                                              "ips": set(), "down": 0, "up": 0, "types": {}})
+        device["ips"].add(ip)
+        kind = device["types"].setdefault(service, {"type": service, "down": 0, "up": 0})
+        for total in (device, kind):
+            total["down"] += down
+            total["up"] += up
+
+    def busiest(rows):
+        return sorted(rows, key=lambda row: -(row["down"] + row["up"]))
+    for device in found.values():
+        device["ips"] = sorted(device["ips"], key=lambda ip: (":" in ip, ip))
+        device["types"] = busiest(device["types"].values())
+    return {"last_good_ms": store.last_good(db, "device_traffic"), "period_start": period_start,
+            "devices": busiest(found.values())}

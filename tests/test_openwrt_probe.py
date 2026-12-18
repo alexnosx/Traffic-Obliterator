@@ -1,19 +1,25 @@
+import hashlib
+import http.client
 import io
 import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from netdash.openwrt_probe import qualify
+from netdash.adapters.base import RouterError
+from netdash.openwrt_probe import _connection_settings, qualify
 
 
 SESSION = "f" * 32
 
 
-def reply(result, status=200):
-    response = io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": 1,
-                                    "result": result}).encode())
+def raw_reply(payload, status=200):
+    response = io.BytesIO(json.dumps(payload).encode())
     response.status = status
     return response
+
+
+def reply(result, status=200):
+    return raw_reply({"jsonrpc": "2.0", "id": 1, "result": result}, status)
 
 
 class OpenWrtProbeTest(unittest.TestCase):
@@ -57,3 +63,57 @@ class OpenWrtProbeTest(unittest.TestCase):
         report = qualify(connection, "test-user", "test-password")
         self.assertEqual(connection.request.call_count, 1)
         self.assertEqual(report, {"errors": {"login": "HTTP 403"}})
+
+    def test_one_slow_answer_does_not_fail_the_checks_after_it(self):
+        def answer(result):
+            body = json.dumps({"result": result}).encode()
+            return io.BytesIO(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+        slow = Mock()
+        slow.readline.side_effect = TimeoutError
+        tcp_socket = Mock()
+        tcp_socket.makefile.side_effect = [
+            answer([0, {"ubus_rpc_session": SESSION}]), slow,
+            answer([0, {"dhcp_leases": [], "dhcp6_leases": []}]),
+            answer([0, {"l3_device": "wan"}]),
+            answer([0, {"statistics": {"rx_bytes": 100, "tx_bytes": 20}}]),
+        ]
+        with patch("socket.create_connection", return_value=tcp_socket):
+            report = qualify(http.client.HTTPConnection("192.0.2.1"), "user", "test-password")
+        self.assertEqual(report["errors"], {"board": "TimeoutError"})
+        self.assertEqual(report["dhcp_leases"], {"ipv4": 0, "ipv6": 0})
+
+
+class CertificateFingerprintTest(unittest.TestCase):
+    CERTIFICATE = b"fixture certificate"
+    FINGERPRINT = hashlib.sha256(CERTIFICATE).hexdigest()
+
+    def qualify(self, fingerprint):
+        tls_socket = Mock()
+        tls_socket.getpeercert.return_value = self.CERTIFICATE
+        tls_socket.makefile.return_value = io.BytesIO(
+            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+        settings = _connection_settings("https://192.0.2.1", None, fingerprint)
+        with patch("socket.create_connection"), \
+                patch("ssl.SSLContext.wrap_socket", return_value=tls_socket):
+            report = qualify(http.client.HTTPSConnection(**settings), "user", "test-password")
+        return report, tls_socket
+
+    def test_another_certificate_is_refused_before_the_password_is_sent(self):
+        report, tls_socket = self.qualify("0" * 64)
+        self.assertIn("fingerprint", report["errors"]["login"])
+        tls_socket.sendall.assert_not_called()
+        tls_socket.close.assert_called()
+
+    def test_the_matching_certificate_is_accepted_as_a_browser_displays_it(self):
+        displayed = ":".join(self.FINGERPRINT[i:i + 2] for i in range(0, 64, 2)).upper()
+        for fingerprint in (self.FINGERPRINT, displayed):
+            report, tls_socket = self.qualify(fingerprint)
+            self.assertEqual(report, {"errors": {"login": "HTTP 403"}})
+            tls_socket.sendall.assert_called()
+
+    def test_unusable_fingerprint_settings_are_rejected(self):
+        for fingerprint in ("", "abc", "g" * 64, 5):
+            with self.assertRaisesRegex(RouterError, "cert_sha256"):
+                _connection_settings("https://192.0.2.1", None, fingerprint)
+        with self.assertRaisesRegex(RouterError, "not both"):
+            _connection_settings("https://192.0.2.1", "router.pem", self.FINGERPRINT)

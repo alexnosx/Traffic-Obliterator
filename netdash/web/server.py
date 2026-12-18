@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .. import analysis, collector, store, survey
 from ..adapters import load_adapter
-from ..adapters.base import CAP_DHCP_LEASES
+from ..adapters.base import CAP_DEVICE_TRAFFIC, CAP_DHCP_LEASES
 from ..config import DATA_DIR, load_config
 from . import queries
 
@@ -37,7 +37,8 @@ class App:
         self.db = db
         self.adapter = adapter
         self.model = model
-        self.lease_view = adapter.capabilities == {CAP_DHCP_LEASES}
+        self.lease_view = (CAP_DHCP_LEASES in adapter.capabilities
+                           and adapter.capabilities <= {CAP_DHCP_LEASES, CAP_DEVICE_TRAFFIC})
         self.last_sync = None
 
     def sync(self) -> dict:
@@ -64,6 +65,8 @@ class App:
         if self.lease_view:
             if path == "/api/dhcp-leases":
                 return store.dhcp_lease_snapshot(self.db)
+            if path == "/api/device-traffic" and CAP_DEVICE_TRAFFIC in self.adapter.capabilities:
+                return queries.device_traffic(self.db)
             return None
         if path == "/api/overview":
             return queries.overview(self.db, now_ms, routine)

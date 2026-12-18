@@ -37,6 +37,7 @@ def main() -> int:
     verdict = result["verdict"]
     labels = (("devices", "Device list"),
               ("dhcp_leases", "DHCP lease snapshot"),
+              ("device_traffic", "Traffic per device"),
               ("flows", "Where each device calls"),
               ("blocked_flows", "Blocked traffic"),
               ("app_usage", "Usage by application"))

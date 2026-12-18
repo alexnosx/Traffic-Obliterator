@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS sync_state (
     source TEXT PRIMARY KEY, last_good_ms INTEGER);
 CREATE TABLE IF NOT EXISTS dhcp_leases (
     ip TEXT, hostname TEXT, mac TEXT);
+CREATE TABLE IF NOT EXISTS device_traffic (
+    mac TEXT, ip TEXT, service TEXT, bytes_up INTEGER, bytes_down INTEGER,
+    period_start TEXT);
 CREATE TABLE IF NOT EXISTS synced_hours (
     hour_ms INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS flags (
@@ -84,6 +87,14 @@ def dhcp_lease_snapshot(db):
             "leases": [dict(ip=ip, hostname=name, mac=mac) for ip, name, mac in db.execute(
                 "SELECT ip, hostname, mac FROM dhcp_leases "
                 "ORDER BY instr(ip, ':'), hostname COLLATE NOCASE, ip, mac")]}
+
+
+def replace_device_traffic(db, rows):
+    """Running totals: a new read replaces the last one, never adds to it."""
+    db.execute("DELETE FROM device_traffic")
+    db.executemany("INSERT INTO device_traffic VALUES (?, ?, ?, ?, ?, ?)",
+                   ((t.device_mac, t.ip, t.service, t.bytes_up, t.bytes_down, t.period_start)
+                    for t in rows))
 
 
 def upsert_app_usage(db, rows: Iterable[AppUsage], now_ms: int) -> None:

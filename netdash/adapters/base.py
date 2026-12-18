@@ -17,6 +17,7 @@ from typing import Iterable, List, Optional
 # Capability flags
 CAP_DEVICES = "devices"            # list of devices on the network
 CAP_DHCP_LEASES = "dhcp_leases"    # DHCP snapshot, with no presence guarantee
+CAP_DEVICE_TRAFFIC = "device_traffic"  # running totals per device and traffic type
 CAP_FLOWS = "flows"                # allowed traffic: who called where
 CAP_APP_USAGE = "app_usage"        # per-device usage by application
 CAP_BLOCKED = "blocked_flows"      # flows the router's firewall blocked
@@ -43,6 +44,18 @@ class DhcpLease:
     ip: str
     hostname: str = ""
     mac: str = ""
+
+
+@dataclass
+class DeviceTraffic:
+    """One running total since the router's counting period began. The
+    service is a port-based label such as HTTPS, not an application."""
+    device_mac: str                 # empty if the router could not tell
+    ip: str
+    service: str
+    bytes_up: int
+    bytes_down: int
+    period_start: str = ""          # YYYY-MM-DD, empty if unknown
 
 
 @dataclass
@@ -113,6 +126,10 @@ class RouterAdapter(ABC):
 
     def get_dhcp_leases(self) -> List[DhcpLease]:
         """Return the complete lease snapshot or raise RouterError."""
+        raise NotImplementedError
+
+    def get_device_traffic(self) -> List[DeviceTraffic]:
+        """Return all totals of the current period or raise RouterError."""
         raise NotImplementedError
 
     def get_flows(self, since_ms: int, until_ms: int) -> Iterable[Flow]:

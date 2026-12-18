@@ -62,31 +62,93 @@ command, to stop it.
 `config.json` holds your router key and `data/` holds your network
 history. Both are listed in `.gitignore`. Do not share either one.
 
+## Limits
+
+- **No destinations.** The UniFi Dream Router logs blocked connections
+  only, so the dashboard cannot say which sites a device visited.
+- **It only collects while it is open.** Nothing runs in the background.
+  The router keeps hourly application data for about 7 days and blocked
+  traffic for about 2 weeks, so open it at least weekly to avoid gaps.
+- **The router API it uses is undocumented.** A UniFi update can change
+  it without notice.
+- **This computer only.** The page answers only on this computer, and
+  there is no login.
+
+## Privacy and security
+
+- Every request to the router is a read. Nothing changes router
+  settings.
+- The key is only ever sent to the configured router address, over
+  https, and never through a redirect. The router's own certificate is
+  not checked by default, because UniFi consoles ship with a self-signed
+  one.
+- The page loads nothing from the internet and runs no outside scripts.
+
+Details are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## About this project
+
+I built this for my own home network, and it changes when my needs
+change. Fork it and make it yours. No support is promised.
+
+It was built by one person directing AI agents. Claude and Codex wrote
+the code and reviewed each other's work, review findings were taken or
+declined against one stated rule, and the reasons are recorded. The
+story, the reviews and the decisions are in
+[How this was built](docs/how-it-was-built/README.md), with the plan in
+[PLAN.md](PLAN.md). The rules the agents work by are in
+[AGENTS.md](AGENTS.md).
+
+## Flag analysis
+
+Install Ollama and download a local model that supports structured output.
+Disable Ollama's cloud features with `OLLAMA_NO_CLOUD=1` and restart Ollama.
+Set `analysis.model` in `config.json` to the exact installed model tag, then
+restart the dashboard. An empty or omitted model keeps analysis disabled.
+See the [Ollama local FAQ](https://docs.ollama.com/faq).
+
+Click **Analyze** on a flag in Overview or Report. The dashboard sends
+one case to Ollama at `127.0.0.1:11434` and stores the validated answer in
+its local database. Expand **Case evidence** to check the citations.
+Clicking **Analyze** again after a reload reuses the saved answer while
+the evidence, model tag and prompt version match.
+
 ## OpenWrt pilot on the ASUS TUF-AX6000
 
 Use the `codex/openwrt-qualification` branch with Python 3.8 or newer.
-The pilot was tested offline against OpenWrt response shapes. Its first
-live check is on the ASUS running OpenWrt 23.05.5.
+It has read leases and traffic from one ASUS running OpenWrt 23.05.5.
+Other units have not been tried. Unlike UniFi, the router's certificate is
+always checked.
 
 1. Connect the PC to the ASUS LAN. The router needs an existing HTTPS
    management interface with authenticated `ubus` available at `/ubus`.
-   Use an account allowed to read `luci-rpc.getDHCPLeases`. The probe also
-   attempts optional firmware and WAN reads.
+   Use an account allowed to read `luci-rpc.getDHCPLeases`. Traffic per
+   device also needs `nlbwmon` with its LuCI page, and an account that can
+   open that page. The probe also attempts optional firmware and WAN reads.
 2. Copy `config.openwrt.example.json` to `config.json` in a separate checkout
    for this household. Set the HTTPS origin and your RPC username. Use the
    name on the router certificate. If it uses a local certificate authority,
    add `"ca_file"` under `router` with the path to its trusted PEM file.
+   For OpenWrt's default self-signed certificate, add `"cert_sha256"` instead,
+   with the certificate's SHA-256 fingerprint. Use the **certificate**
+   fingerprint your browser shows, not the **public key** one. The host can
+   then be an IP address. The app refuses any other certificate before it
+   sends the password. Update the setting if the router gets a new certificate.
 3. Run **Test Router Connection.bat** and enter the router password at the
-   prompt. Look for **available** next to **DHCP lease snapshot**. The report
-   gives counts and read errors. It does not include the lease rows.
+   prompt. Look for **available** next to **DHCP lease snapshot** and
+   **Traffic per device**. The report gives counts and read errors. It does
+   not include the lease rows.
 4. Run **Open Dashboard.bat**, enter your password, and compare the DHCP
-   leases displayed with LuCI. Use **Sync now** to read another snapshot.
-   A failed read leaves the most recent successful snapshot on screen.
+   leases displayed with LuCI, and the traffic totals with LuCI's Bandwidth
+   Monitor page. Both use the same units, with 1024 bytes to a KiB. Use
+   **Sync now** to read another snapshot. A failed read leaves the most recent successful snapshot on screen.
 
 The app stores the leases locally in `data/netdash-openwrt.db`. Leases are
 address assignments and can persist after disconnect. WAN bytes are probe
-diagnostics. Application usage, blocked flows and rule flags require
-other data sources.
+diagnostics. Traffic per device is the router's running total for its
+current counting period, split by port-based type such as HTTPS or DNS. A
+new read replaces the last one. Application usage, blocked flows and rule
+flags require other data sources.
 
 ## Layout
 
@@ -106,7 +168,7 @@ other data sources.
 ## Supporting another router
 
 The core only sees the normalized records in `netdash/adapters/base.py`
-(Device, Flow, AppUsage). To add a router family:
+(Device, DhcpLease, DeviceTraffic, Flow, AppUsage). To add a router family:
 
 1. Create `netdash/adapters/<family>.py` with a `RouterAdapter` subclass.
 2. In its `__init__`, check its own settings from the `router` section of
@@ -122,6 +184,16 @@ The core only sees the normalized records in `netdash/adapters/base.py`
 `tests/test_router_family.py` runs a devices-only family through the
 config loader, connection test and sync.
 
-A lease-only adapter gets the DHCP snapshot view. For other reduced
-source sets, check the dashboard before sharing it as available features
-can differ by family.
+An adapter with only DHCP leases, or leases and device traffic, gets its
+own short page. For any other reduced set the page does not hide sections
+yet: without app usage or blocked flows, the traffic and blocked sections
+would show "No data" and zero. Adapt the page before using it with such a
+router.
+
+The connection test saves `data/probe_result.json`, which contains
+samples of your router's answers: device names and addresses. Do not
+attach it to a public issue.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
