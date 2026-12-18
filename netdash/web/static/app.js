@@ -332,6 +332,20 @@ function trafficTypes(types) {
     el("ul", null, types.map((t) => el("li", null, t.type + ": " + split(t, routerBytes)))));
 }
 
+// IPv6 devices keep changing address, and the router counts each one.
+function addresses(name, ips) {
+  const ipv4 = ips.filter((ip) => !ip.includes(":"));
+  const shown = ipv4.length ? ipv4 : ips.slice(0, 1);
+  const hidden = ips.length - shown.length; // always IPv6
+  const line = el("span", null, shown.join(", ") + (hidden ? " + " + hidden + " IPv6" : ""));
+  const copy = el("button", { type: "button", class: "copy", "aria-label": "Copy" },
+    svg("svg", { viewBox: "0 0 24 24" },
+      svg("rect", { x: 9, y: 9, width: 12, height: 12, rx: 2 }),
+      svg("path", { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" })));
+  copy.addEventListener("click", () => navigator.clipboard.writeText([name, ...ips].filter(Boolean).join("\n")));
+  return el("small", null, hidden ? withTip(line, "Addresses", ips) : line, copy);
+}
+
 async function deviceTraffic() {
   const reply = await fetch("/api/device-traffic");
   if (reply.status === 404) return []; // this router family has no traffic totals
@@ -348,7 +362,7 @@ async function deviceTraffic() {
     data.devices.length ? card("All devices: " + split(all, routerBytes), table(
       [["Device"], ["Download", "num"], ["Upload", "num"], ["Total", "num"], ["By type"]],
       data.devices.map((row) => el("tr", null,
-        el("td", null, row.name || row.mac || "Not matched to a device", el("small", null, row.ips.join(", "))),
+        el("td", null, row.name || row.mac || "Not matched to a device", addresses(row.name, row.ips)),
         el("td", { class: "num" }, routerBytes(row.down)), el("td", { class: "num" }, routerBytes(row.up)),
         el("td", { class: "num" }, routerBytes(total(row))), el("td", { class: "wrap" }, trafficTypes(row.types))))))
       : el("p", { class: "empty" }, data.last_good_ms === null

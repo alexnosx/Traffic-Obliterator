@@ -2,6 +2,6 @@
   "router": {
     "adapter": "openwrt",
     "host": "https://router.example",
-    "username": "monitor"
+    "env_file": "~/.traffic-obliterator/env"
   }
 }

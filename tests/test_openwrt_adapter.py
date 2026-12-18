@@ -10,8 +10,8 @@ from netdash import collector, store
 from netdash.adapters import load_adapter
 from netdash.web.server import App, make_server
 from tests.test_openwrt_probe import SESSION, raw_reply, reply
+from tests.test_saved_login import CONFIG, LOGIN, isolate
 
-LOGIN = [0, {"ubus_rpc_session": SESSION}]
 NO_LEASES = [0, {"dhcp_leases": [], "dhcp6_leases": []}]
 PERIODS = {"periods": ["2026-12-01", "2026-11-01"]}
 COLUMNS = ["family", "mac", "ip", "layer7", "conns", "rx_bytes", "rx_pkts", "tx_bytes", "tx_pkts"]
@@ -29,13 +29,12 @@ class OpenWrtAdapterTest(unittest.TestCase):
     def setUp(self):
         self.db = store.open_db(":memory:")
         self.addCleanup(self.db.close)
+        isolate(self)
+        self.connection.getresponse.return_value = reply(LOGIN)
         with patch("getpass.getpass", return_value="fixture-password"):
-            adapter = load_adapter({"adapter": "openwrt", "host": "https://router.test",
-                                    "username": "monitor"})
+            adapter = load_adapter(CONFIG)
         self.app = App(self.db, adapter)
-        transport = patch("http.client.HTTPSConnection")
-        self.connection = transport.start().return_value
-        self.addCleanup(transport.stop)
+        self.connection.reset_mock()
 
     def sync(self, lease_response, now, traffic=NO_TRAFFIC, traffic_status=200):
         self.connection.getresponse = Mock(side_effect=[
@@ -68,7 +67,8 @@ class OpenWrtAdapterTest(unittest.TestCase):
             self.assertFalse(self.sync(response, 2000)["dhcp_leases"]["ok"])
 
     def test_config_fingerprint_reaches_the_connection_settings(self):
-        config = {"adapter": "openwrt", "host": "https://192.0.2.1", "username": "monitor"}
+        config = dict(CONFIG, host="https://192.0.2.1")
+        self.connection.getresponse.return_value = reply(LOGIN)
         with patch("getpass.getpass", return_value="fixture-password"):
             adapter = load_adapter(dict(config, cert_sha256="AB" * 32))
             self.assertEqual(adapter.settings["context"].fingerprint, "ab" * 32)

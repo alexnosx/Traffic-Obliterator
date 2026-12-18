@@ -64,6 +64,10 @@ history. Both are listed in `.gitignore`. Do not share either one.
 
 ## Limits
 
+- **One router only: the gateway.** Set `host` to the router that connects
+  your home to the internet, because that is where the relevant traffic
+  passes. Reading from more routers, access points or repeaters on the
+  same network is not supported.
 - **No destinations.** The UniFi Dream Router logs blocked connections
   only, so the dashboard cannot say which sites a device visited.
 - **It only collects while it is open.** Nothing runs in the background.
@@ -125,23 +129,41 @@ always checked.
    Use an account allowed to read `luci-rpc.getDHCPLeases`. Traffic per
    device also needs `nlbwmon` with its LuCI page, and an account that can
    open that page. The probe also attempts optional firmware and WAN reads.
-2. Copy `config.openwrt.example.json` to `config.json` in a separate checkout
-   for this household. Set the HTTPS origin and your RPC username. Use the
-   name on the router certificate. If it uses a local certificate authority,
-   add `"ca_file"` under `router` with the path to its trusted PEM file.
+2. Copy `config.openwrt.example.json` to `config.json`. Set `host` to the
+   router's HTTPS origin. Use the name on the router certificate. If it uses
+   a local certificate authority, add `"ca_file"` under `router` with the path to its trusted PEM file.
    For OpenWrt's default self-signed certificate, add `"cert_sha256"` instead,
    with the certificate's SHA-256 fingerprint. Use the **certificate**
    fingerprint your browser shows, not the **public key** one. The host can
    then be an IP address. The app refuses any other certificate before it
    sends the password. Update the setting if the router gets a new certificate.
-3. Run **Test Router Connection.bat** and enter the router password at the
-   prompt. Look for **available** next to **DHCP lease snapshot** and
-   **Traffic per device**. The report gives counts and read errors. It does
-   not include the lease rows.
-4. Run **Open Dashboard.bat**, enter your password, and compare the DHCP
+3. Run **Test Router Connection.bat** and enter the router username and
+   password at the prompt. Once the router accepts them, the app offers to
+   save them (see below). Look for **available** next to **DHCP lease
+   snapshot** and **Traffic per device**. The report gives counts and read
+   errors. It does not include the lease rows.
+4. Run **Open Dashboard.bat**, enter your login if asked, and compare the DHCP
    leases displayed with LuCI, and the traffic totals with LuCI's Bandwidth
    Monitor page. Both use the same units, with 1024 bytes to a KiB. Use
-   **Sync now** to read another snapshot. A failed read leaves the most recent successful snapshot on screen.
+   **Sync now** to read another snapshot. A failed read leaves the most
+   recent successful snapshot on screen.
+
+If you accept, the username and password are saved in the file that
+`"env_file"` in `config.json` names. Without that setting it is
+`~/.traffic-obliterator/env`, where `~` is your user folder (`%USERPROFILE%`
+on Windows). Later starts read the login from there and ask only for what is
+missing or rejected by the router. To change the login or stop saving it,
+delete the file. Keep it outside this project, so it cannot be committed.
+
+- **Windows** encrypts the login for your Windows account (DPAPI). A copy of
+  the file is of no use to another user or on another computer. A login
+  saved as plain text is encrypted at the next start.
+- **macOS and Linux** keep it as plain text that only your user can read.
+
+Any program you run can still read the login, also on Windows, so prefer a
+router account with few rights over `root`. `.claude/settings.json` tells
+Claude Code's file tools not to open the default folder, but that does not
+stop a script or cover another path.
 
 The app stores the leases locally in `data/netdash-openwrt.db`. Leases are
 address assignments and can persist after disconnect. WAN bytes are probe
@@ -163,6 +185,7 @@ flags require other data sources.
     netdash/web/queries.py      what the page shows, read from the database
     netdash/web/static/         the page itself
     netdash/config.py           config loading
+    netdash/saved_login.py      the OpenWrt login, if you let the app save it
     tests/                      python -m unittest discover -s tests -t .
 
 ## Supporting another router

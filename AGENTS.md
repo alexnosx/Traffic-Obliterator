@@ -33,9 +33,10 @@ For any AI agent working in this repository. CLAUDE.md contains only
 ## Data and secrets
 
 - `config.json` holds the router key and `data/` holds the real network history: never print the key, and never track either.
+- `~/.traffic-obliterator/env` (or the file `env_file` names) may hold the router login: never open it, print it or load it in a script.
 - Before every commit, check the staged diff for the key, MAC addresses, LAN addresses and real device names.
 - Tests, fixtures and screenshots use invented households only.
-- Tests never touch the real `config.json` or `data/`: point them at a temporary folder and remove it afterwards.
+- Tests never touch the real `config.json`, `data/` or saved login: point them at a temporary folder and remove it afterwards.
 - A check on real data runs on a copy of `data/netdash.db`, never on the database itself.
 
 ## Verification and reporting

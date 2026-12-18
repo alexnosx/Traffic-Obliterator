@@ -5,10 +5,12 @@ import http.client
 import ipaddress
 from contextlib import closing
 
+from .. import saved_login
 from ..openwrt_probe import _connection_settings, _lease_rows, _login, _traffic_rows, qualify
 from .base import (CAP_DEVICE_TRAFFIC, CAP_DHCP_LEASES, DeviceTraffic, DhcpLease, RouterAdapter,
                    RouterError)
 
+REJECTED = "ubus status 6"  # permission denied: wrong user name or password
 NO_MAC = "00:00:00:00:00:00"  # nlbwmon could not match the address to a device
 
 
@@ -20,9 +22,6 @@ class OpenWrtAdapter(RouterAdapter):
 
     def __init__(self, config):
         super().__init__(config)
-        self.username = config.get("username")
-        if not isinstance(self.username, str) or not self.username.strip():
-            raise SystemExit('config.json: OpenWrt needs a "username".')
         host, ca_file = config.get("host"), config.get("ca_file")
         if not isinstance(host, str) or (ca_file is not None and not isinstance(ca_file, str)):
             raise SystemExit('config.json: OpenWrt needs an HTTPS "host" and optional "ca_file".')
@@ -30,7 +29,60 @@ class OpenWrtAdapter(RouterAdapter):
             self.settings = _connection_settings(host, ca_file, config.get("cert_sha256"))
         except RouterError as exc:
             raise SystemExit(str(exc)) from None
-        self.password = getpass.getpass("OpenWrt password: ")
+        self.login_file = saved_login.path_from(config.get("env_file"))
+        self.username, self.password = self._find_login()
+
+    def _login_error(self, username, password):
+        try:
+            with closing(http.client.HTTPSConnection(**self.settings)) as connection:
+                _login(connection, username, password)
+        except RouterError as exc:
+            return str(exc)
+        return None
+
+    def _find_login(self):
+        """The saved username and password. Whatever is missing, or was
+        rejected by the router, is asked for."""
+        username, password = saved_login.load(self.login_file)
+        if password is not None:
+            complete = username is not None
+            username = username or self._ask_username()
+            error = self._login_error(username, password)
+            # Only a clear rejection discards it: the router may be away.
+            if error != REJECTED:
+                if error is None and not complete:
+                    self._offer_to_save(username, password)
+                return username, password
+            print("The router rejected the saved login.")
+        username = self._ask_username()
+        password = getpass.getpass("OpenWrt password: ")
+        error = self._login_error(username, password)
+        if error is None:
+            self._offer_to_save(username, password)
+        else:
+            print("Login failed (%s), so it was not saved."
+                  % ("wrong username or password" if error == REJECTED else error))
+        return username, password
+
+    @staticmethod
+    def _ask_username():
+        return input("OpenWrt username: ").strip()
+
+    def _offer_to_save(self, username, password):
+        """Called only with a login that the router accepted."""
+        try:
+            answer = input("Save the username and password, %s, in %s? [y/N] " % (
+                "encrypted for your Windows account" if saved_login.ENCRYPTS else "as plain text",
+                self.login_file))
+        except EOFError:
+            return
+        if answer.strip().lower() not in ("y", "yes"):
+            return
+        try:
+            saved_login.save(self.login_file, username, password)
+            print("Login saved. Delete that file to be asked again.")
+        except OSError as exc:
+            print("Could not save the login (%s)." % type(exc).__name__)
 
     def probe(self):
         with closing(http.client.HTTPSConnection(**self.settings)) as connection:

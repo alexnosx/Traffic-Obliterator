@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(~/.traffic-obliterator/**)",
+      "Edit(~/.traffic-obliterator/**)"
+    ]
+  }
+}
