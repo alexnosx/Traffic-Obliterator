@@ -75,9 +75,11 @@ class RouterError(Exception):
     """The router did not answer a query. Never reported as empty data."""
 
 
-class WrongRouter(RouterError):
+class WrongRouter(Exception):
     """The device that answered is not the router the user trusted, so no
-    credentials were sent. The text is written for the user."""
+    credentials were sent. The text is written for the user. Not a
+    RouterError: code that carries on after a failed query must not carry
+    on after this."""
 
 
 class RouterAdapter(ABC):

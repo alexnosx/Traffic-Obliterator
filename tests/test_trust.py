@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from netdash import collector, config, probe, store, trust
-from netdash.adapters.base import WrongRouter
+from netdash.adapters.base import RouterError, WrongRouter
 from netdash.adapters.unifi import UniFiAdapter
 from netdash.web import server
 
@@ -28,16 +28,27 @@ ANSWER = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
 
 
 class FakeRouter:
-    """Answers every request with an empty list, over TLS."""
+    """Answers every request with an empty list, over TLS. With
+    replaced_after, another device takes its place after that many
+    requests, as when a laptop changes network in the middle of a run."""
 
-    def __init__(self, certificate, port=0):
-        self.received = b""
-        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self.context.load_cert_chain(str(CERTS / certificate))
+    def __init__(self, certificate, port=0, replaced_after=None):
+        self.received = b""             # by the first device
+        self.received_by_other = b""    # by the one that took its place
+        self.requests = 0
+        self.replaced_after = replaced_after
+        self.context = self.tls(certificate)
+        self.other_context = self.tls("other_router.pem")
         self.listener = socket.create_server(("127.0.0.1", port))
         self.port = self.listener.getsockname()[1]
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
+
+    @staticmethod
+    def tls(certificate):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(CERTS / certificate))
+        return context
 
     def serve(self):
         while True:
@@ -47,10 +58,16 @@ class FakeRouter:
                 return
             try:
                 raw.settimeout(5)
-                with self.context.wrap_socket(raw, server_side=True) as client:
+                replaced = self.replaced_after is not None and self.requests >= self.replaced_after
+                context = self.other_context if replaced else self.context
+                with context.wrap_socket(raw, server_side=True) as client:
                     data = client.recv(65536)
-                    self.received += data
+                    if replaced:
+                        self.received_by_other += data
+                    else:
+                        self.received += data
                     if data:
+                        self.requests += 1
                         client.sendall(ANSWER)
             except OSError:
                 pass
@@ -238,6 +255,48 @@ class EntryPointsTest(TrustTest):
         self.assertIn(trust.REPLACE_WORDS, printed)
         self.assertIn("API key was not sent", stopped)
         self.assertEqual(self.other.received, b"")
+
+
+class ChangedDuringTheRunTest(TrustTest):
+    """The home router answers the first check, then another device does."""
+
+    def test_the_dashboard_does_not_open_when_the_first_sync_meets_another_device(self):
+        home = FakeRouter("home_router.pem", replaced_after=1)
+        self.addCleanup(home.close)
+        adapter = self.adapter(home.port)
+        self.run_with_answer(adapter.ensure_trusted, "yes")
+        with mock.patch.object(server, "is_running", return_value=False), \
+                mock.patch.object(server, "load_config", return_value={"router": {}}), \
+                mock.patch.object(server, "load_adapter", return_value=adapter), \
+                mock.patch.object(server, "make_server") as made, \
+                mock.patch.object(server.webbrowser, "open") as opened:
+            _, stopped = self.run_with_answer(lambda: server.main([]), "yes")
+        self.assertIn("This is not the router you trusted", stopped or "")
+        self.assertIn(KEY.encode(), home.received)
+        self.assertEqual(home.received_by_other, b"")
+        self.assertEqual(opened.call_count, 0)
+        made.return_value.serve_forever.assert_not_called()
+        made.return_value.server_close.assert_called_once_with()
+        (self.data / "netdash.db").unlink()  # Windows refuses while it is open
+
+    def test_the_connection_test_does_not_succeed_when_the_last_lookup_meets_another_device(self):
+        adapter = self.adapter(1)
+
+        def answer(method, path, body=None, timeout=20):
+            if "offset=" in path:  # only the lookup of all application names
+                raise WrongRouter(trust.WRONG_ROUTER)
+            return 200, {"data": [{"id": 1, "name": "App"}]}, ""
+
+        with mock.patch.object(adapter, "_request", answer), \
+                mock.patch.object(adapter, "ensure_trusted"), \
+                mock.patch.object(probe, "load_config", return_value={"router": {}}), \
+                mock.patch.object(probe, "load_adapter", return_value=adapter):
+            _, stopped = self.run_with_answer(probe.main, "yes")
+        self.assertIn("This is not the router you trusted", stopped or "")
+        self.assertFalse((self.data / "probe_result.json").exists())
+
+    def test_code_that_tolerates_router_errors_cannot_swallow_a_wrong_router(self):
+        self.assertFalse(issubclass(WrongRouter, RouterError))
 
 
 class NormalCertificateCheckTest(TrustTest):
