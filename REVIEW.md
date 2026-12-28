@@ -30,3 +30,14 @@ Known and accepted: the first confirmation relies on the user being at home. The
 **Checked locally.** All 172 tests passed on Windows, including the loopback TLS fixtures. Focused checks with synthetic data confirmed both findings and confirmed that a mismatch partway through a source rolls back that source, leaves its last good sync time alone and skips later sources. A retry then succeeded. `node --check netdash/web/static/app.js` passed. I did not repeat the live router, browser or Windows launcher checks.
 
 **Next action.** The builder fixes the two findings and verifies them against a mismatch during each run. Alex retains the merge decision.
+
+### Codex re-review of 70b44c2
+
+**Result:** Findings 1 and 2 are closed. No new findings in the fix diff.
+
+1. The dashboard stops before opening the browser when the first sync detects another device. It closes the server and database and shows the mismatch message. The regression test changes certificates after the first request and confirms the replacement receives no request. Syncs from an open dashboard still use the existing status message.
+2. The connection test now stops on a mismatch during its last lookup. A focused check confirmed that it keeps the previous probe report. A normal failure of that optional lookup still allows the test to finish and write a new report.
+
+**Checked locally.** All 175 tests passed on Windows. The run used synthetic fixtures and loopback TLS. Live router, browser and launcher checks were outside this re-review.
+
+**Next action.** Alex can decide whether to merge the reviewed branch.
