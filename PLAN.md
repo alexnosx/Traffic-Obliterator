@@ -61,7 +61,7 @@ Destinations (who each device talked to) are not in version one.
 | 2. Dashboard page | The page | Done, gate passed 2026-11-17 | None |
 | 3. Report and summaries | Flags, report, summaries | Done, gate passed 2026-11-17 | None |
 | 4. Model analysis | Written breakdown of flags | Implemented, offline tests | Owner reviews 10 cases |
-| 5. Daily report | A notification and a page about yesterday | Built, not installed | One real run |
+| 5. Daily report | A notification and a page about yesterday | Built, installed 2026-12-28 | First real run |
 | Later | NetFlow destinations, hostnames, blocking, second router | Each its own plan | |
 
 Version one (Phases 1 to 3) was done on 2026-11-17.
