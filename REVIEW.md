@@ -15,3 +15,16 @@ Please check: any path that can send a request without the check; what happens w
 Known and accepted: the first confirmation relies on the user being at home. The approved mockup also showed the certificate's name; it was left out, because Python has no public way to read it from an unverified certificate, and an impostor can set any name.
 
 ## Reviews
+
+### Codex review of 2c972d4
+
+**Result:** Two findings. The local certificate check withheld the key in the tested cases. The two failures are in how the entry points handle a mismatch.
+
+1. **Medium. A mismatch during the first dashboard sync still opens the dashboard.** `netdash/web/server.py:231-238`. If the connection changes after the startup check at line 213, `collector.sync()` returns a `router` failure. The launcher prints it, opens the browser and serves the page anyway. D5 in `PLAN.md` and the agreed startup behavior above say another device stops startup. Check the first sync's result before opening the browser. On a `router` failure, show the existing message, release the server and database, and return a failure. This only changes startup. A sync from an open page still shows the error there. After reconnecting at home, a new launch can retry normally. Any source already committed from the trusted router stays saved.
+2. **Medium. The connection test can report success after it detects a router mismatch.** `netdash/adapters/unifi.py:350-355`. If the router changes during the optional app-name lookup at the end of the test, `except RouterError` catches `WrongRouter` too. The test saves a report and exits successfully without telling the user that it stopped receiving data from the trusted router. D5 requires the run to stop on a mismatch. Let `WrongRouter` reach the existing stop path in `netdash/probe.py:18-21`. Keep the fallback for other optional lookup errors. The last saved report is preserved on a mismatch, and rerunning the test on the home network checks the router again.
+
+**OpenWrt.** The certificate checks are independent. UniFi reads its stored certificate fingerprint, while OpenWrt validates each new HTTPS connection using `cert_sha256` or normal certificate verification. Keep both when integrating. The merge preview against `70b76c7` found conflicts in `PLAN.md`, `README.md`, `netdash/collector.py` and `netdash/web/static/app.js`. Preserve OpenWrt's data readers and the UniFi `WrongRouter` early exit and banner when resolving the shared code. This was a merge preview only.
+
+**Checked locally.** All 172 tests passed on Windows, including the loopback TLS fixtures. Focused checks with synthetic data confirmed both findings and confirmed that a mismatch partway through a source rolls back that source, leaves its last good sync time alone and skips later sources. A retry then succeeded. `node --check netdash/web/static/app.js` passed. I did not repeat the live router, browser or Windows launcher checks.
+
+**Next action.** The builder fixes the two findings and verifies them against a mismatch during each run. Alex retains the merge decision.
