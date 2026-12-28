@@ -38,10 +38,10 @@ class App:
         self.model = model
         self.last_sync = None
 
-    def sync(self) -> dict:
+    def sync(self, progress=lambda text: None) -> dict:
         now_ms = int(time.time() * 1000)
         self.last_sync = {"at_ms": now_ms,
-                          "report": collector.sync(self.adapter, self.db, now_ms)}
+                          "report": collector.sync(self.adapter, self.db, now_ms, progress)}
         return self.last_sync
 
     def report_seen(self, receipt) -> dict:
@@ -229,7 +229,8 @@ def main(argv=None) -> int:
         print("Port %d is in use by another program. Close it and try again." % PORT)
         return 1
     print("Reading the router ...")
-    report = app.sync()["report"]
+    report = app.sync(collector.show_progress)["report"]
+    collector.show_progress("")
     if "router" in report:  # another device took the router's place
         httpd.server_close()
         app.db.close()

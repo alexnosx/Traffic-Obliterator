@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import sys
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 from . import store, survey
 from .adapters import load_adapter
@@ -28,20 +28,31 @@ def _since(last_good: Optional[int], now_ms: int) -> int:
     return 0 if last_good is None else min(last_good, now_ms - DAY)
 
 
-def _devices(adapter, db, now_ms, last_good):
+def _devices(adapter, db, now_ms, last_good, progress):
     store.upsert_devices(db, adapter.get_devices(), now_ms)
 
 
-def _app_usage(adapter, db, now_ms, last_good):
+def _app_usage(adapter, db, now_ms, last_good, progress):
     top = now_ms // HOUR * HOUR  # the hour still in progress is not read
     start = max(_since(last_good, now_ms), top - USAGE_REACH) // HOUR * HOUR
-    for hour in range(start, top, HOUR):
+    hours = range(start, top, HOUR)
+    progress("App usage: 0 of %d hours" % len(hours))
+    for done, hour in enumerate(hours, 1):
         store.upsert_app_usage(db, adapter.get_app_usage(hour, hour + HOUR), now_ms)
         store.mark_hour_synced(db, hour)
+        progress("App usage: %d of %d hours" % (done, len(hours)))
 
 
-def _flows(adapter, db, now_ms, last_good):
-    store.upsert_flows(db, adapter.get_flows(_since(last_good, now_ms), now_ms), now_ms)
+def _flows(adapter, db, now_ms, last_good, progress):
+    def counted(flows):
+        # The router does not say how many there will be.
+        progress("Blocked traffic: 0 read")
+        for done, flow in enumerate(flows, 1):
+            yield flow
+            if done % 200 == 0:
+                progress("Blocked traffic: {:,} read".format(done))
+
+    store.upsert_flows(db, counted(adapter.get_flows(_since(last_good, now_ms), now_ms)), now_ms)
 
 
 SOURCES = (
@@ -51,7 +62,16 @@ SOURCES = (
 )
 
 
-def sync(adapter, db, now_ms: Optional[int] = None) -> dict:
+def show_progress(text: str) -> None:
+    """One line in the console window that replaces itself. An empty text
+    clears it. Nothing is written to a file or a pipe."""
+    if sys.stdout is not None and sys.stdout.isatty():
+        sys.stdout.write("\r%-50s\r" % ("  " + text if text else ""))
+        sys.stdout.flush()
+
+
+def sync(adapter, db, now_ms: Optional[int] = None,
+         progress: Callable[[str], None] = lambda text: None) -> dict:
     now_ms = now_ms or int(time.time() * 1000)
     report = {}
     for source, capabilities, read in SOURCES:
@@ -60,7 +80,7 @@ def sync(adapter, db, now_ms: Optional[int] = None) -> dict:
         before = sum(store.counts(db).values())
         try:
             with db:  # one transaction: all of this source, or none of it
-                read(adapter, db, now_ms, store.last_good(db, source))
+                read(adapter, db, now_ms, store.last_good(db, source), progress)
                 store.set_last_good(db, source, now_ms)
         except WrongRouter as exc:
             # Another device answers at the router's address. Nothing else
@@ -98,7 +118,8 @@ def main() -> int:
     DATA_DIR.mkdir(exist_ok=True)
     db = store.open_db(DATA_DIR / "netdash.db")
     started = time.time()
-    report = sync(adapter, db)
+    report = sync(adapter, db, progress=show_progress)
+    show_progress("")
     for line in describe(report):
         print(line)
     print("  %-12s %s" % ("stored now", store.counts(db)))

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import unittest
 
 from netdash import collector, store
@@ -168,6 +170,54 @@ class CollectorTest(unittest.TestCase):
         self.assertFalse(report["flags"]["ok"])
         self.assertIn("rule failed", report["flags"]["error"])
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM flags").fetchone()[0], 0)
+
+
+class ProgressTest(unittest.TestCase):
+    """A long catch-up tells the window how far it is."""
+
+    def setUp(self):
+        self.db = store.open_db(":memory:")
+        self.addCleanup(self.db.close)
+        self.adapter = FakeAdapter()
+        self.lines = []
+
+    def test_app_usage_counts_the_hours_done_out_of_all(self):
+        collector.sync(self.adapter, self.db, NOW, self.lines.append)
+        usage = [line for line in self.lines if line.startswith("App usage")]
+        self.assertEqual(usage[0], "App usage: 0 of 168 hours")
+        self.assertEqual(usage[-1], "App usage: 168 of 168 hours")
+        self.assertEqual(len(usage), 169)
+
+    def test_blocked_traffic_counts_what_was_read(self):
+        self.adapter.get_flows = lambda since, until: (
+            Flow(flow_id=str(n), ts_ms=NOW - n, device_mac="aa:aa", action="blocked")
+            for n in range(1100))
+        report = collector.sync(self.adapter, self.db, NOW, self.lines.append)
+        self.assertEqual(report["flows"]["added"], 1100)
+        blocked = [line for line in self.lines if line.startswith("Blocked traffic")]
+        self.assertEqual(blocked[0], "Blocked traffic: 0 read")
+        self.assertEqual(blocked[-1], "Blocked traffic: 1,000 read")
+
+    def test_the_line_replaces_itself_and_can_be_cleared(self):
+        class Window(io.StringIO):
+            def isatty(self):
+                return True
+
+        with contextlib.redirect_stdout(Window()) as out:
+            collector.show_progress("Blocked traffic: 1,000 read")
+            collector.show_progress("")
+            print("done")
+        self.assertNotIn("\n", out.getvalue().replace("done\n", ""))
+        # What is left on the line once every return to its start is played.
+        screen = [" "] * 80
+        for part in out.getvalue().rstrip("\n").split("\r"):
+            screen[:len(part)] = part
+        self.assertEqual("".join(screen).strip(), "done")
+
+    def test_nothing_is_written_when_the_output_is_not_a_window(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            collector.show_progress("Blocked traffic: 1,000 read")
+        self.assertEqual(out.getvalue(), "")
 
 
 if __name__ == "__main__":
