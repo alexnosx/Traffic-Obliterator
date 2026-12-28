@@ -1,15 +1,15 @@
 ---
 description: "Local dashboard for monitoring home network usage and blocked traffic."
 state: active
-last_worked_on: "2026-12-02T16:56:50+02:00"
+last_worked_on: "2026-12-28T19:22:44+02:00"
 last_assistant: Claude
 ---
 
 ## Status
-The UniFi dashboard is on public main with local Ollama flag analysis and 156 test passes recorded at release preparation. An OpenWrt DHCP adapter and pilot dashboard are on a separate branch.
+The dashboard on public main now sends the API key only to the router the user confirmed, reviewed by Codex, with 175 tests passing. The OpenWrt adapter and pilot dashboard are still on a separate branch.
 
 ## Next action
-Qualify the OpenWrt adapter on the target router before merging the pilot.
+Alex opens the dashboard once at home and answers yes, which also checks the question in the Windows launcher window. After that, the OpenWrt adapter still needs to be qualified on its target router before its branch is merged.
 
 ## Sources
 - [Public release preparation](https://github.com/alexnosx/Traffic-Obliterator/commit/d487bfc7a3)
