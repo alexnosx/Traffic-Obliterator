@@ -55,6 +55,10 @@ Screenshots show an invented household, not real data.
    - **macOS and Linux:** from this folder, run
      `python3 -m netdash.probe`, then `python3 -m netdash.web.server`.
 
+The first start shows the fingerprint of your router's certificate and
+asks whether you are on your own home network. Answer yes only there.
+Your key is not sent before that, and you are asked once per computer.
+
 The dashboard syncs with the router, then opens at
 `http://127.0.0.1:8377/` in your browser. Close its window, or stop the
 command, to stop it.
@@ -78,10 +82,16 @@ history. Both are listed in `.gitignore`. Do not share either one.
 
 - Every request to the router is a read. Nothing changes router
   settings.
-- The key is only ever sent to the configured router address, over
-  https, and never through a redirect. The router's own certificate is
-  not checked by default, because UniFi consoles ship with a self-signed
-  one.
+- The key is only ever sent to the router you confirmed on the first
+  start, over https, and never through a redirect. Every connection is
+  checked before the key is sent. If another device answers at that
+  address, for example on another network, the dashboard stops and sends
+  nothing.
+- If you replaced or reset your router, run the connection test. Only
+  the connection test can accept a new router.
+- With `verify_tls` set to true, the normal certificate check is used
+  instead. It needs a certificate your computer already trusts, which
+  UniFi consoles do not have out of the box.
 - The page loads nothing from the internet and runs no outside scripts.
 
 Details are in [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -117,6 +127,7 @@ the evidence, model tag and prompt version match.
 
     netdash/adapters/base.py    the contract every router adapter implements
     netdash/adapters/unifi.py   Ubiquiti UniFi adapter
+    netdash/trust.py            sends the key only to the router you confirmed
     netdash/probe.py            read-only connection test
     netdash/collector.py        one sync run: python -m netdash.collector
     netdash/store.py            the local database, data/netdash.db

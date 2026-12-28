@@ -63,6 +63,7 @@ update can change them without notice.
 |---|---|---|
 | `netdash/adapters/base.py` | Normalized records and capability flags | Built |
 | `netdash/adapters/unifi.py` | Translates UniFi responses to records | Built |
+| `netdash/trust.py` | Sends credentials only to the router the user confirmed | Built |
 | `netdash/probe.py` | Read-only connection test | Built |
 | `netdash/netflow_test.py` | Records and decodes a NetFlow sample | Built, test done |
 | `netdash/store.py` | SQLite schema, keyed writes | Built |
@@ -163,10 +164,22 @@ show.
   PLAN.md.
 - The client refuses plain http and refuses redirects, so the key is
   only ever sent to the configured address.
-- TLS certificate verification toward the router is off by default
-  (self-signed certificate). A device on the LAN that impersonates the
-  router could still capture the key. A view-only key limits that to
-  reading.
+- UniFi consoles have a self-signed certificate, so no authority
+  vouches for it. `netdash/trust.py` pins it instead: the user confirms
+  the router once, and its SHA-256 fingerprint is kept per address in
+  `data/trusted_routers.json`, on that computer only.
+- The check runs inside every new connection, after the TLS handshake
+  and before the first byte of the request. So it covers the dashboard,
+  the connection test, the command line sync, and a laptop that changes
+  network while the dashboard is open. A request that nobody prepared
+  with the question is refused too.
+- A sync that meets another device stops there, stores nothing from it,
+  and shows the reason once. Only the connection test can accept a new
+  router, with typed words. Without a terminal nothing is asked and
+  nothing is sent.
+- Limits: the first confirmation relies on the user being at home. A new
+  router certificate, after a reset for example, has to be confirmed
+  again. `verify_tls: true` uses the normal certificate check instead.
 - The web server binds 127.0.0.1, answers only requests whose Host
   header is 127.0.0.1 or localhost, and has no login.
 - POST requests carry JSON and reject a foreign Origin. This applies

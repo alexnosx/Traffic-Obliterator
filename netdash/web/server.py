@@ -210,6 +210,7 @@ def main(argv=None) -> int:
         return 0
     config = load_config()
     adapter = load_adapter(config["router"])
+    adapter.ensure_trusted()
     settings = config.get("analysis", {})
     model = settings.get("model", "") if isinstance(settings, dict) else None
     if not isinstance(model, str):

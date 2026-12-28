@@ -16,7 +16,7 @@ from typing import Optional
 
 from . import store, survey
 from .adapters import load_adapter
-from .adapters.base import CAP_APP_USAGE, CAP_BLOCKED, CAP_DEVICES, CAP_FLOWS
+from .adapters.base import CAP_APP_USAGE, CAP_BLOCKED, CAP_DEVICES, CAP_FLOWS, WrongRouter
 from .config import DATA_DIR, load_config
 
 HOUR = 3600 * 1000
@@ -62,6 +62,11 @@ def sync(adapter, db, now_ms: Optional[int] = None) -> dict:
             with db:  # one transaction: all of this source, or none of it
                 read(adapter, db, now_ms, store.last_good(db, source))
                 store.set_last_good(db, source, now_ms)
+        except WrongRouter as exc:
+            # Another device answers at the router's address. Nothing else
+            # is asked of it, and the user gets the reason once.
+            report["router"] = {"ok": False, "added": 0, "error": str(exc)}
+            return report
         except Exception as exc:
             report[source] = {"ok": False, "added": 0,
                               "error": "%s: %s" % (type(exc).__name__, exc)}
@@ -89,6 +94,7 @@ def describe(report: dict) -> list:
 
 def main() -> int:
     adapter = load_adapter(load_config()["router"])
+    adapter.ensure_trusted()
     DATA_DIR.mkdir(exist_ok=True)
     db = store.open_db(DATA_DIR / "netdash.db")
     started = time.time()
