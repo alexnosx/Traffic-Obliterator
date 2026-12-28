@@ -75,6 +75,13 @@ class RouterError(Exception):
     """The router did not answer a query. Never reported as empty data."""
 
 
+class WrongRouter(Exception):
+    """The device that answered is not the router the user trusted, so no
+    credentials were sent. The text is written for the user. Not a
+    RouterError: code that carries on after a failed query must not carry
+    on after this."""
+
+
 class RouterAdapter(ABC):
     name = "base"                   # value used in config.json
     label = "Base adapter"          # shown to people
@@ -85,6 +92,12 @@ class RouterAdapter(ABC):
 
     def __init__(self, config: dict):
         self.config = config
+
+    def ensure_trusted(self, replace: bool = False) -> None:
+        """Called once at the start, before the first query. An adapter
+        that sends credentials makes sure here that the user trusts the
+        router that answers, see netdash/trust.py. Stops the program when
+        the user does not. replace is set only by the connection test."""
 
     @abstractmethod
     def probe(self) -> dict:

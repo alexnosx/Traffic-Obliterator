@@ -399,9 +399,12 @@ async function refreshStatus() {
   alert.hidden = !failed.length && !syncRequestError;
   alert.replaceChildren(...[
     ...syncErrorLines(),
-    failed.length > 0 && el("strong", null, "The last sync failed for: "
-      + failed.map(([name]) => SOURCES[name] || name).join(", ")),
-    ...failed.map(([name, r]) => el("p", null, (SOURCES[name] || name) + ": " + r.error + ". "
+    failed.length > 0 && el("strong", null, failed.some(([name]) => name === "router")
+      ? "The last sync was stopped"
+      : "The last sync failed for: " + failed.map(([name]) => SOURCES[name] || name).join(", ")),
+    // The wrong router answered: its text is a full explanation.
+    ...failed.map(([name, r]) => el("p", null, name === "router" ? r.error
+      : (SOURCES[name] || name) + ": " + r.error + ". "
       + (s.last_good[name] ? "Showing data up to " + stamp(s.last_good[name]) + "."
                            : "No data from this source yet."))),
   ].filter(Boolean));

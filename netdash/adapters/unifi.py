@@ -14,8 +14,9 @@ import urllib.error
 import urllib.request
 from typing import Any, Iterable, List, Optional, Tuple
 
+from .. import trust
 from .base import (CAP_APP_USAGE, CAP_BACKFILL, CAP_BLOCKED, CAP_DEVICES,
-                   AppUsage, Device, Flow, RouterAdapter, RouterError)
+                   AppUsage, Device, Flow, RouterAdapter, RouterError, WrongRouter)
 
 BANDS = {"ng": "2.4", "na": "5", "6e": "6"}
 PLACEHOLDER = "PASTE_YOUR_API_KEY_HERE"   # as in config.example.json
@@ -98,15 +99,21 @@ class UniFiAdapter(RouterAdapter):
             raise SystemExit("No API key yet. Open config.json and replace %s with "
                              "the key from your router." % PLACEHOLDER)
         self.api_key = config["api_key"]
-        # UniFi consoles ship with a self-signed certificate, so
-        # verification is off by default for this LAN-only connection.
-        context = None if config.get("verify_tls") else ssl._create_unverified_context()
+        # UniFi consoles ship with a self-signed certificate. Unless the
+        # user asks for the normal check, the key goes only to a router
+        # whose certificate the user confirmed.
+        self.verify_tls = bool(config.get("verify_tls"))
         # The router is on the LAN: always connect directly, never via a proxy.
         self._opener = urllib.request.build_opener(
             _NoRedirect,
             urllib.request.ProxyHandler({}),
-            urllib.request.HTTPSHandler(context=context),
+            urllib.request.HTTPSHandler(context=ssl.create_default_context())
+            if self.verify_tls else trust.TrustedHTTPSHandler(),
         )
+
+    def ensure_trusted(self, replace: bool = False) -> None:
+        if not self.verify_tls:
+            trust.ensure(self.host, replace)
 
     def _request(self, method: str, path: str, body: Any = None,
                  timeout: int = 20) -> Tuple[Optional[int], Any, str]:
@@ -131,6 +138,8 @@ class UniFiAdapter(RouterAdapter):
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:300]
             return exc.code, None, detail or exc.reason
+        except WrongRouter:
+            raise
         except Exception as exc:  # unreachable host, timeout, TLS failure
             return None, None, "%s: %s" % (type(exc).__name__, exc)
         try:

@@ -210,6 +210,7 @@ def main(argv=None) -> int:
         return 0
     config = load_config()
     adapter = load_adapter(config["router"])
+    adapter.ensure_trusted()
     settings = config.get("analysis", {})
     model = settings.get("model", "") if isinstance(settings, dict) else None
     if not isinstance(model, str):
@@ -228,7 +229,12 @@ def main(argv=None) -> int:
         print("Port %d is in use by another program. Close it and try again." % PORT)
         return 1
     print("Reading the router ...")
-    for line in collector.describe(app.sync()["report"]):
+    report = app.sync()["report"]
+    if "router" in report:  # another device took the router's place
+        httpd.server_close()
+        app.db.close()
+        raise SystemExit(report["router"]["error"])
+    for line in collector.describe(report):
         print(line)
     print("\nDashboard: %s" % url)
     print("Close this window to stop it.")

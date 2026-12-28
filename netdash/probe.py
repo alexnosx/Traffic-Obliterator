@@ -5,6 +5,7 @@ import json
 import sys
 
 from .adapters import load_adapter
+from .adapters.base import WrongRouter
 from .config import DATA_DIR, load_config
 
 
@@ -13,7 +14,11 @@ def main() -> int:
     adapter = load_adapter(config["router"])
     print("Router adapter : %s" % adapter.label)
     print("Testing        : %s (read-only)\n" % config["router"].get("host"))
-    result = adapter.probe()
+    adapter.ensure_trusted(replace=True)
+    try:
+        result = adapter.probe()
+    except WrongRouter as exc:
+        raise SystemExit(str(exc))
 
     for check in result.get("checks", []):
         if check["ok"]:
