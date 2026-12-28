@@ -28,7 +28,7 @@ the data would leak. Everything else waits.
 | D2 | Roles | Assumed: Claude builds, Codex reviews at each gate, the owner approves each commit | Owner |
 | D3 | NetFlow in version one | Decided: off. Switched on by hand when a device needs investigating | Owner, 2026-11-16 |
 | D4 | Router's built-in block rules | Decided: routine. Counted, not listed, never flagged. Only rules the owner creates are flagged | Owner, 2026-11-17 |
-| D5 | Check the router's identity before sending the key | Decided: the user confirms the router once per computer, and every later connection must show the same certificate. Another device stops the program or the sync and gets nothing. Only the connection test accepts a new router. Replaces sending the key to any device at the configured address | Owner, 2026-12-28 |
+| D5 | Check the router's identity before sending the key | Decided: the user confirms the router once per computer, and every later connection must show the same certificate. Another device stops the program or the sync and gets nothing. Only the connection test accepts a new router. Replaces sending the key to any device at the configured address. Accepted limits: the first yes relies on the user being at home, and the question does not show the certificate's name, which Python cannot read reliably and an impostor can choose. Codex reviewed it twice; both findings taken (a router that changes during the first sync, or during the last step of the connection test, now stops the run) | Owner, 2026-12-28 |
 
 ## Goal
 
