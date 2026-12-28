@@ -66,11 +66,31 @@ command, to stop it.
 `config.json` holds your router key and `data/` holds your network
 history. Both are listed in `.gitignore`. Do not share either one.
 
+## Daily report (optional, Windows only)
+
+Once a day, between 11:00 and 12:00, Windows can start a short run that
+syncs and looks at yesterday. If there is something to mention, a
+notification says how many things, without details. Click it to read the
+page.
+
+- **Install:** at home, double-click `Install Daily Report.bat`. It
+  remembers your router's hardware address as "home".
+- **Remove:** double-click `Remove Daily Report.bat`.
+- It does nothing on another network, outside that hour, or on a quiet
+  day. If the computer is off for the whole hour, that day is skipped.
+- Blocks by your own rules are listed but never cause a report alone.
+- If yesterday could not be read, it says so once and tries again until
+  noon.
+- Windows shows the notification under the name "Windows PowerShell".
+- After moving this folder or updating Python, install it again. After
+  replacing the router, run the connection test first.
+
 ## Limits
 
 - **No destinations.** The UniFi Dream Router logs blocked connections
   only, so the dashboard cannot say which sites a device visited.
-- **It only collects while it is open.** Nothing runs in the background.
+- **It only collects while it is open**, or once a day if you install
+  the daily report. Nothing else runs in the background.
   The router keeps hourly application data for about 7 days and blocked
   traffic for about 2 weeks, so open it at least weekly to avoid gaps.
 - **The router API it uses is undocumented.** A UniFi update can change
@@ -133,6 +153,8 @@ the evidence, model tag and prompt version match.
     netdash/store.py            the local database, data/netdash.db
     netdash/survey.py           rules that raise flags, the report, summaries
     netdash/analysis.py         evidence for one flag and local model analysis
+    netdash/daily.py            the daily report: python -m netdash.daily
+    netdash/windows.py          its notification and Windows schedule
     netdash/web/server.py       the local page, http://127.0.0.1:8377/
     netdash/web/queries.py      what the page shows, read from the database
     netdash/web/static/         the page itself

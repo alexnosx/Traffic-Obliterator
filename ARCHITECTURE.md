@@ -70,6 +70,8 @@ update can change them without notice.
 | `netdash/collector.py` | Sync, per source | Built |
 | `netdash/survey.py` | Rules that raise flags, the since-last-look report, a summary per device | Built |
 | `netdash/analysis.py` | Local Ollama client, case builder, answer checks | Built |
+| `netdash/daily.py` | One daily run: when to run, what happened yesterday, the report page | Built |
+| `netdash/windows.py` | Hardware address lookup, notification, Windows schedule | Built |
 | `netdash/web/` | Local server, JSON endpoints, the page | Built |
 
 The core (store, collector, rules, web) sees only the records in
@@ -147,7 +149,15 @@ empty data.
 `Open Dashboard.bat` starts the web server on 127.0.0.1, runs a sync,
 and opens the browser. A second double-click finds the server running
 and only opens the browser. Closing the launcher window stops the
-server. Nothing runs in the background.
+server. Nothing runs in the background, unless the daily report is
+installed.
+
+The daily report is a Windows scheduled task that starts
+`python -m netdash.daily` every 5 minutes from 11:00 to 11:55. The first
+run that succeeds marks the day done in `data/daily.json`, and the later
+ones stop at once. If the dashboard is open, the run asks it to sync
+over `/api/sync`; otherwise it syncs itself. If both still sync at the
+same moment, the second waits for the first.
 
 The server handles one request at a time, so the database needs no
 locking. The page's "Sync now" button runs a sync inside the server,
@@ -184,6 +194,14 @@ show.
   header is 127.0.0.1 or localhost, and has no login.
 - POST requests carry JSON and reject a foreign Origin. This applies
   to Sync now, report receipts and flag analysis.
+- The daily run first asks the local network which hardware address
+  answers at the router's address. If it is not the one recorded at
+  installation, the run stops without a word. This only tells networks
+  apart. At home, the certificate check above decides whether the key is
+  sent, and a router that is not trusted is reported as a failed run.
+- The daily notification carries a count only, because it can appear on
+  a shared screen. `data/report.html` is replaced by every run, holds no
+  script and loads nothing. The scheduled task has no admin rights.
 - The page runs no inline script and loads nothing from outside
   (content security policy `default-src 'self'`). Names that come from
   the network are written as text, never as HTML.

@@ -29,6 +29,9 @@ the data would leak. Everything else waits.
 | D3 | NetFlow in version one | Decided: off. Switched on by hand when a device needs investigating | Owner, 2026-11-16 |
 | D4 | Router's built-in block rules | Decided: routine. Counted, not listed, never flagged. Only rules the owner creates are flagged | Owner, 2026-11-17 |
 | D5 | Check the router's identity before sending the key | Decided: the user confirms the router once per computer, and every later connection must show the same certificate. Another device stops the program or the sync and gets nothing. Only the connection test accepts a new router. Replaces sending the key to any device at the configured address. Accepted limits: the first yes relies on the user being at home, and the question does not show the certificate's name, which Python cannot read reliably and an impostor can choose. Codex reviewed it twice; both findings taken (a router that changes during the first sync, or during the last step of the connection test, now stops the run) | Owner, 2026-12-28 |
+| D6 | Background collection | Decided: one daily run for the report, started by Windows. Replaces "nothing runs in the background" for whoever installs it | Owner, 2026-12-28 |
+| D7 | When the daily report runs | Decided: from 11:00 to 12:00, on the home network only. A day without a run in that hour is skipped | Owner, 2026-12-28 |
+| D8 | What the daily report mentions | Decided: the existing flags, for yesterday. Blocks by the owner's rules are listed but never cause a report alone. It arrives as a notification without details, and the page opens on a click | Owner, 2026-12-28 |
 
 ## Goal
 
@@ -58,6 +61,7 @@ Destinations (who each device talked to) are not in version one.
 | 2. Dashboard page | The page | Done, gate passed 2026-11-17 | None |
 | 3. Report and summaries | Flags, report, summaries | Done, gate passed 2026-11-17 | None |
 | 4. Model analysis | Written breakdown of flags | Implemented, offline tests | Owner reviews 10 cases |
+| 5. Daily report | A notification and a page about yesterday | Built, not installed | One real run |
 | Later | NetFlow destinations, hostnames, blocking, second router | Each its own plan | |
 
 Version one (Phases 1 to 3) was done on 2026-11-17.
@@ -268,6 +272,53 @@ real-case gate is pending.
 
 Gate: the owner reviews 10 real cases. Every evidence reference valid,
 and the write-up useful in at least 8 of 10.
+
+## Phase 5. Daily report
+
+Windows only, optional, off until installed. Decisions D6 to D8.
+
+- `netdash/daily.py`: one run. It stops unless the time is from 11:00
+  to 12:00, today's report is not done, and the router's address
+  answers with the hardware address recorded at installation. Then it
+  syncs, picks out yesterday, writes `data/report.html` and notifies.
+- `netdash/windows.py`: hardware address lookup, notification, and the
+  Windows schedule (every 5 minutes from 11:00 to 11:55, also on
+  battery, only while the owner is signed in, no admin rights).
+- If the dashboard is open, the run asks it to sync. If both sync at the
+  same moment, the second waits for the first.
+- A new device belongs to the day the router first saw it, not the day
+  it was stored: the sync that finds it runs the next morning.
+- A failed run says so once a day and tries again until noon. A quiet
+  day shows nothing.
+- `data/daily.json` holds the home hardware address and the last day
+  done.
+
+Gate: the tests pass, a real run on a copy of the database gives
+yesterday's flags, the notification opens the page on a click, the
+schedule starts a run when the laptop comes on after 11:00, and another
+network shows nothing.
+
+Gate status, 2026-12-28:
+
+| Gate | Result |
+|---|---|
+| Tests | Pass, 207 in all with the router identity check (D5), 28 of them for the daily report |
+| Real run on a copy | Pass, with the confirmed router. 12 seconds, all 24 hours of yesterday read, totals equal to an earlier check. With a router not confirmed, the run was refused and said so |
+| Another network | Pass, by test, and on the real network with another hardware address recorded |
+| Notification | Shown and kept by Windows, also without a console. The click is not tested yet |
+| Laptop on after 11:00 | In part. A task whose start had passed ran at its next repetition. A real start after 11:00 is not tested yet |
+
+Fresh Claude review of the uncommitted branch, 2026-12-28:
+
+| # | Finding | Taken | How |
+|---|---|---|---|
+| 1 | The schedule was stored in world time, so from 28 March 2027 it would start at 12:00 and do nothing | Yes | The start is stored without an offset |
+| 2 | The daily run and a dashboard syncing at the same moment: one fails with "database is locked" | Yes | The second waits, up to 10 minutes |
+| 3 | An upload flag raised during a day stays when the whole day no longer meets the 5% rule | Yes, for the daily report | The report checks the whole day. The dashboard keeps the old flag, as before |
+| 4 | A write cut short could damage `data/daily.json` and stop the report for good | Yes | Written aside, then replaced |
+| 5 | A day with unread hours could be reported as quiet | Yes | It is a failure, and tried again |
+| 6 | Windows stopped a run still going at 11:59 | Yes | It may finish |
+| 7 | With notifications off, the question box holds back retries. A broken config is told on other networks too. A dashboard closed in the middle of a sync gives one false failure notice. After a router reset, devices may show as new again | No | Rare, visible, and nothing is lost |
 
 ## Later
 
