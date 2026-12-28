@@ -44,8 +44,9 @@ CREATE TABLE IF NOT EXISTS analyses (
 
 def open_db(path) -> sqlite3.Connection:
     # The web server uses the connection from its serving thread, one
-    # request at a time.
-    db = sqlite3.connect(str(path), check_same_thread=False)
+    # request at a time. The daily report and the dashboard can sync at
+    # the same moment: the second one waits for the first.
+    db = sqlite3.connect(str(path), check_same_thread=False, timeout=600)
     db.executescript(SCHEMA)
     return db
 
